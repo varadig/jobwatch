@@ -27,7 +27,12 @@ git pull --ff-only
 systemctl restart "$PI_SERVICE"
 sleep 3
 systemctl is-active "$PI_SERVICE"
-code=\$(curl -s -o /dev/null -w '%{http_code}' "localhost:$PI_PORT/")
+code=000
+for i in \$(seq 1 15); do   # the Pi can need half a minute to start answering
+  sleep 3
+  code=\$(curl -s -o /dev/null -w '%{http_code}' "localhost:$PI_PORT/" || true)
+  [ "\$code" = 200 ] && break
+done
 echo "HTTP \$code"
 [ "\$code" = 200 ]
 git log --oneline -1
