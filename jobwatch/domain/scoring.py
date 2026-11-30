@@ -1,4 +1,5 @@
 """Scoring a posting against the scoring chips (the order of the chips is the score)."""
+import json
 import re
 
 from jobwatch.util.text import term_re
@@ -29,8 +30,22 @@ def chip_alts(chip):
     return [a.strip().lower() for a in re.split(r"\s+/\s+", chip or "") if a.strip()]
 
 
+_RULES_CACHE = {}
+
+
 def scoring_rules(cfg):
-    """{kind: [(alternatives, points)]} from the chips, or from the old term = points lists (templates, old configs)."""
+    """{kind: [(alternatives, points)]} from the chips, or from the old term = points lists (templates, old configs).
+    The same settings are asked for once per posting scored, so the answer is kept (keyed by the settings it comes from)."""
+    key = json.dumps([cfg.get(k) for k in ("scoring", "title_keywords", "location_keywords", "body_keywords", "negative_keywords")],
+                     sort_keys=True)
+    if key not in _RULES_CACHE:
+        if len(_RULES_CACHE) > 64:
+            _RULES_CACHE.clear()
+        _RULES_CACHE[key] = _build_rules(cfg)
+    return _RULES_CACHE[key]
+
+
+def _build_rules(cfg):
     sc = cfg.get("scoring")
     if sc is not None:
         return {k: [(chip_alts(c), chip_points(k, i)) for i, c in enumerate(sc.get(k) or []) if chip_alts(c)]
