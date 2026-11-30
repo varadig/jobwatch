@@ -16,6 +16,7 @@ function snap() {
   return out;
 }
 var base = snap(), leaving = false, pending = null;
+window.jwSettingsSaved = function () { base = snap(); update(); };   // the presets script saved the form in the background
 function dirty() {
   var now = snap(), out = [];
   Object.keys(now).forEach(function (k) { if (now[k] !== base[k]) out.push(k); });
