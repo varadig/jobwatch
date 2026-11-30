@@ -311,9 +311,10 @@ refresher = Refresher()
 def rescore_all():
     with config_store.lock:
         cfg = config_store.load()
+    profiles = search_profiles(cfg) if cfg.get("combined_presets") else []
     with database.connect() as con:
         for r in con.execute("SELECT * FROM jobs").fetchall():
-            sc, hits = score_job(cfg, dict(r))
+            sc, hits = score_job(cfg, dict(r), profiles)
             con.execute("UPDATE jobs SET score=?, matched=? WHERE id=?", (sc, ", ".join(hits), r["id"]))
 
 

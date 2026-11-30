@@ -49,12 +49,14 @@ def _hit(alts, text):
     return None
 
 
-def score_job(cfg, j):
+def score_job(cfg, j, profiles=None):
     """(score, hits). With combined presets every profile scores the posting on its own and the best one counts: its
     score relative to its own minimum, shown on the scale of the settings in use (so the list filter and the
-    notifications keep working), and its name as the first hit."""
+    notifications keep working), and its name as the first hit. profiles: the search_profiles(cfg) of the caller,
+    when it scores many postings (building them reads the templates, which is slow per posting)."""
     from jobwatch.services.presets import search_profiles   # late: presets reads the config, which reads this module
-    profiles = search_profiles(cfg) if cfg.get("combined_presets") else []
+    if profiles is None:
+        profiles = search_profiles(cfg) if cfg.get("combined_presets") else []
     if len(profiles) < 2:
         return _score_one(cfg, j)
     base = cfg.get("min_score", 4)

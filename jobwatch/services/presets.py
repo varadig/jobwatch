@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import re
+import time
 
 from jobwatch.config import migrate_scoring, migrate_search
 from jobwatch.env import TEMPLATE_DIR
@@ -14,13 +15,22 @@ PRESET_KEYS = ("search_terms", "search_locations", "search_filter", "scoring", "
 _TEMPLATE_CACHE = {}
 
 
+def _templates():
+    """The cached templates, shared (do not change them). The folder is looked at most once a second: scoring one
+    posting asks for them, and a refresh or a re-score scores hundreds."""
+    now = time.monotonic()
+    if now - _TEMPLATE_CACHE.get("checked", -10) > 1:
+        names = sorted(os.listdir(TEMPLATE_DIR)) if os.path.isdir(TEMPLATE_DIR) else []
+        stamp = tuple((fn, os.path.getmtime(os.path.join(TEMPLATE_DIR, fn))) for fn in names)
+        if _TEMPLATE_CACHE.get("stamp") != stamp:
+            _TEMPLATE_CACHE.update(stamp=stamp, value=_read_templates(names))
+        _TEMPLATE_CACHE["checked"] = now
+    return _TEMPLATE_CACHE["value"]
+
+
 def template_presets():
     """{name: preset} from templates/*.json (the job-type templates, read-only). Cached until a file changes."""
-    names = sorted(os.listdir(TEMPLATE_DIR)) if os.path.isdir(TEMPLATE_DIR) else []
-    stamp = tuple((fn, os.path.getmtime(os.path.join(TEMPLATE_DIR, fn))) for fn in names)
-    if _TEMPLATE_CACHE.get("stamp") != stamp:
-        _TEMPLATE_CACHE.update(stamp=stamp, value=_read_templates(names))
-    return copy.deepcopy(_TEMPLATE_CACHE["value"])
+    return copy.deepcopy(_templates())
 
 
 def _read_templates(names):
@@ -58,7 +68,7 @@ NEW_PRESET = "My search"
 def preset_by_key(cfg, key):
     """The preset behind a Presets-box value: one of yours, or "tpl:<template>"."""
     if (key or "").startswith("tpl:"):
-        return template_presets().get(key[4:])
+        return copy.deepcopy(_templates().get(key[4:]))
     return (cfg.get("presets") or {}).get(key)
 
 
