@@ -59,7 +59,7 @@ def _build_rules(cfg):
 
 def _hit(alts, text):
     for a in alts:
-        if term_re(a).search(text):
+        if a.strip() in text and term_re(a).search(text):   # the plain substring test is far cheaper than the regex on a long text
             return a
     return None
 
