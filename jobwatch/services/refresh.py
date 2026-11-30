@@ -56,14 +56,25 @@ def clear_for_new_search():
     return n
 
 
+def search_pending(cfg):
+    """True while the saved search settings differ from the ones the postings were found with: nothing is fetched
+    until the user presses Save (no key yet = nothing pending)."""
+    done = cfg.get("searched_signature")
+    return bool(done) and done != search_signature(cfg)
+
+
 def search_again():
     """Clears the old results and fetches every source again, in the background (after a running refresh)."""
+    with config_store.lock:
+        cfg = config_store.load()
+        cfg["searched_signature"] = search_signature(cfg)
+        config_store.save(cfg)
     n = clear_for_new_search()
 
     def go():
         while RUN_LOCK.locked():
             time.sleep(2)
-        refresher.run(force=True)
+        refresher.run(force=True, apply=True)
     threading.Thread(target=go, daemon=True).start()
     return n
 
@@ -91,15 +102,22 @@ class Refresher:
     def __init__(self, sources=SOURCES):
         self.sources = sources
 
-    def run(self, force=False, only=None, custom_ids=None):
+    def run(self, force=False, only=None, custom_ids=None, apply=False):
         """The due sources (all of them with force). only: just these source keys (forced); custom_ids: just these
-        own sources (the "custom" source then runs with only them)."""
+        own sources (the "custom" source then runs with only them). Unsaved search changes hold everything back
+        (apply: the search that Save started)."""
         if not RUN_LOCK.acquire(blocking=False):
             return
         STATE["running"] = True
         try:
             with config_store.lock:
                 cfg = config_store.load()
+            if not apply and search_pending(cfg):
+                if not STATE.get("waiting_logged"):
+                    STATE["waiting_logged"] = True
+                    record("refresh_waiting", "Search settings changed: nothing is fetched until you press Save", level="info")
+                return
+            STATE["waiting_logged"] = False
             if custom_ids:
                 cfg["custom_sources"] = [s for s in cfg.get("custom_sources") or [] if s.get("id") in custom_ids]
                 only = set(only or ()) | {"custom"}

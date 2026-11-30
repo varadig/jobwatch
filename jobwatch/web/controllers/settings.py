@@ -31,7 +31,7 @@ class SettingsController(Controller):
     def test(self, req):
         f = req.form
         if "ntfy_server" in f:   # sent with the settings form: what is on the screen is saved first
-            save_settings(f)
+            save_settings(f, apply=False)
         with config_store.lock:
             cfg = config_store.load()
         what = f.get("what")

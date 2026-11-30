@@ -5,7 +5,7 @@ from jobwatch.config import config_store
 from jobwatch.domain.scoring import DESC_MAX, SCORING_KINDS
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, WORK_MODES
 from jobwatch.services.presets import active_set, preset_label, template_presets
-from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH
+from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, search_pending
 from jobwatch.sources.registry import OPTIONAL_BOARDS, SEARCH_FILTERABLE
 from jobwatch.util.text import e
 from jobwatch.web.components import page, script, ui_field, ui_sec, ui_toggle, wm_html
@@ -238,7 +238,9 @@ def settings_page(flash=""):
             '<form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>') % (
         nav, presets, notify, search, own, scoring, ai_sec, general, danger, e(KEPT_ON_NEW_SEARCH))
     return page("Settings", body + '<script type="application/json" id="jw_scoring">%s</script>' % json.dumps(
-        {k: {"t": list(t), "rest": r} for k, (t, r) in SCORING_KINDS.items()}) + CHIPS_JS + LEAVE_JS, flash)
+        {k: {"t": list(t), "rest": r} for k, (t, r) in SCORING_KINDS.items()}) + CHIPS_JS + LEAVE_JS,
+        flash if not search_pending(cfg) or "Save" in flash else
+        (flash + " " if flash else "") + "The search settings changed: nothing is fetched until you press Save.")
 
 
 CHIPS_JS = script("scoring-chips")

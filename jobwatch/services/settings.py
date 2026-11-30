@@ -7,7 +7,7 @@ from jobwatch.models import FETCHED_SOURCES, WORK_MODES
 from jobwatch.services.presets import (
     active_set, apply_preset, free_preset_name, preset_by_key, preset_label, preset_of, same_as_preset
 )
-from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, rescore_all, search_again, search_signature
+from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, rescore_all, search_again, search_pending, search_signature
 from jobwatch.sources.custom import parse_custom_sources
 from jobwatch.sources.registry import SEARCH_FILTERABLE
 
@@ -21,13 +21,13 @@ class SaveResult:
         return self.search_changed
 
 
-def _new_search_note(changed):
-    return (" The search changed, so the postings found so far were cleared (%s) and a new search started." % KEPT_ON_NEW_SEARCH
-            if changed else " Postings re-scored.")
+PENDING_NOTE = " The search settings changed: nothing is fetched until you press Save."
 
 
 def _finish(cfg, before, msg):
     """Saves cfg (the lock is held by the caller), then re-scores, and searches again if the search changed."""
+    if not cfg.get("searched_signature"):
+        cfg["searched_signature"] = before   # what the postings on screen were found with
     config_store.save(cfg)
     return msg, search_signature(cfg) != before
 
@@ -42,7 +42,7 @@ def preset_action(f):
         return ""
     note = ""
     if "ntfy_server" in f and key != "preset_del":   # sent with the settings form: what is on the screen counts
-        res = save_settings(f, sync=(act != "save"))
+        res = save_settings(f, sync=(act != "save"), apply=False)
         note = (" " + res.preset_note) if res.preset_note else ""
     if key == "preset_del":
         name = f["preset_del"]
@@ -105,9 +105,9 @@ def preset_action(f):
             msg = "“%s” is searched too." % preset_label(k)
         msg, changed = _finish(cfg, before, msg)
     rescore_all()
-    if changed:
-        search_again()
-    return msg + note + _new_search_note(changed)
+    with config_store.lock:
+        pending = search_pending(config_store.load())
+    return msg + note + (PENDING_NOTE if pending else " Postings re-scored.")
 
 
 def sync_active_preset(cfg):
@@ -127,7 +127,9 @@ def sync_active_preset(cfg):
     return ""
 
 
-def save_settings(f, sync=True):
+def save_settings(f, sync=True, apply=True):
+    """Saves the form. apply: a changed search starts now (the Save button); without it only a re-score happens
+    and the new search waits for Save (preset buttons, test buttons)."""
     g = lambda k, d="": f.get(k, d)
     with config_store.lock:
         cfg = config_store.load()
@@ -178,10 +180,14 @@ def save_settings(f, sync=True):
         note = sync_active_preset(cfg) if sync and "sc_interests" in f else ""
         config_store.save(cfg)
         changed = search_signature(cfg) != before
+        if not apply and changed and not cfg.get("searched_signature"):
+            cfg["searched_signature"] = before   # remembers what the postings on screen were found with
+            config_store.save(cfg)
+        run = apply and (changed or search_pending(cfg))
     rescore_all()
-    if changed:
+    if run:
         search_again()
-    return SaveResult(changed, note)
+    return SaveResult(run, note)
 
 
 def saved_message(res):

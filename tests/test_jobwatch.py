@@ -1223,6 +1223,34 @@ class Presets(unittest.TestCase):
         self.assertEqual((c["active_preset"], list(c["presets"])), ("My search", ["My search"]))
         self.assertEqual(c["presets"]["My search"]["search_terms"], ["unity developer"])
 
+    def test_nothing_is_fetched_until_save(self):
+        from unittest import mock
+        from jobwatch.services import refresh
+        calls = []
+        with mock.patch.object(settings, "search_again", lambda: calls.append(1) or 0):
+            msg = settings.preset_action({"preset_add": "tpl:game-designer"})
+            self.assertEqual(calls, [])
+            self.assertIn("until you press Save", msg)
+            self.assertTrue(refresh.search_pending(self.cfg()))
+            settings.save_settings(self.form(), apply=False)       # the test buttons
+            self.assertEqual(calls, [])
+            fetched = []
+            from jobwatch.sources.base import JobSource
+
+            class Feed(JobSource):
+                key = "rss"
+
+                def fetch(self, cfg):
+                    fetched.append(1)
+                    return []
+            cfg = self.cfg()
+            cfg["sources"] = {"rss": True}
+            with mock.patch.object(config_store, "load", lambda: cfg):
+                refresh.Refresher([Feed()]).run(force=True)         # the scheduler: held back
+                self.assertEqual(fetched, [])
+            settings.save_settings(self.form())                       # the Save button
+            self.assertEqual(calls, [1])
+
     def test_edit_switches_and_keeps_the_set(self):
         from jobwatch.services.refresh import search_signature
         settings.preset_action({"preset_add": "tpl:game-designer"})

@@ -18,6 +18,7 @@ KINDS = {
     "dedupe": "Duplicates already in the list were hidden behind the one you worked on",
     "source_run": "One source was fetched: how many postings, how many new, how many skipped",
     "refresh": "A refresh finished",
+    "refresh_waiting": "Fetching is held back until the changed search settings are saved",
     "cache_cleared": "The job cache was cleared (what was deleted, what was kept)",
     "new_search": "The search settings changed: old results were cleared and a new search started",
     "llm": "A call to a language model: which one answered, how long, how many tokens, errors, fallbacks",
