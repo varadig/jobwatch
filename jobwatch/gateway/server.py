@@ -255,7 +255,7 @@ def main():
     global store
     add_log_file(settings.DATA + "/logs/gateway.log")
     store = Store()
-    if not settings.enabled_providers() and not (settings.BREVO_API_KEY or settings.DEV_MAIL):
+    if not settings.enabled_providers() and not (settings.SMTP_HOST or settings.BREVO_API_KEY or settings.DEV_MAIL):
         log.warning("No sign-in method works: set BREVO_API_KEY (+ JOBWATCH_MAIL_FROM) or a Google/Facebook client")
 
     def keep_workers():

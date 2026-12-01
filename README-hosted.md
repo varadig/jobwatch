@@ -22,7 +22,9 @@ API keys). Nothing is shared between users. The self-hosted single-user mode (`a
        reverse_proxy 127.0.0.1:8080
    }
    ```
-4. **Brevo** (free, 300 e-mails/day): create an account, add and verify a sender address (no domain needed), create an
+4. **E-mail sender, free, no domain.** Simplest: a Gmail account with 2-step verification and an *app password*
+   (myaccount.google.com/apppasswords; about 500 mails/day). Set `JOBWATCH_SMTP_HOST=smtp.gmail.com`,
+   `JOBWATCH_SMTP_USER`, `JOBWATCH_SMTP_PASSWORD`. Any SMTP server works. Alternative: **Brevo** (free, 300 e-mails/day): create an account, add and verify a sender address (no domain needed), create an
    API key (SMTP & API → API keys).
 5. **Google**: console.cloud.google.com → OAuth consent screen + Credentials → OAuth client ID (Web). Redirect URI:
    `https://jobserver.duckdns.org/auth/google/callback`.
@@ -40,8 +42,10 @@ API keys). Nothing is shared between users. The self-hosted single-user mode (`a
    ```
    JOBWATCH_BASE_URL=https://jobserver.duckdns.org
    JOBWATCH_GW_DATA=/var/lib/jobwatch
-   BREVO_API_KEY=...
-   JOBWATCH_MAIL_FROM=you@example.com
+   JOBWATCH_SMTP_HOST=smtp.gmail.com
+   JOBWATCH_SMTP_USER=you@gmail.com
+   JOBWATCH_SMTP_PASSWORD=<app password>
+   # or: BREVO_API_KEY=... and JOBWATCH_MAIL_FROM=...
    GOOGLE_CLIENT_ID=...
    GOOGLE_CLIENT_SECRET=...
    FACEBOOK_APP_ID=...

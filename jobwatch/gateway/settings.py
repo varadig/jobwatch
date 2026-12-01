@@ -16,6 +16,10 @@ SESSION_DAYS = int(os.environ.get("JOBWATCH_SESSION_DAYS", "30"))
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
 MAIL_FROM = os.environ.get("JOBWATCH_MAIL_FROM", "")        # a sender verified in Brevo (no domain needed)
 MAIL_FROM_NAME = os.environ.get("JOBWATCH_MAIL_FROM_NAME", "jobwatch")
+SMTP_HOST = os.environ.get("JOBWATCH_SMTP_HOST", "")        # any SMTP server, e.g. smtp.gmail.com with an app password
+SMTP_PORT = int(os.environ.get("JOBWATCH_SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("JOBWATCH_SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("JOBWATCH_SMTP_PASSWORD", "")
 DEV_MAIL = os.environ.get("JOBWATCH_DEV_MAIL", "") == "1"   # no Brevo key: the code goes to the log (local testing only)
 
 PROVIDERS = {
