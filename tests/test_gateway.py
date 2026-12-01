@@ -11,6 +11,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+os.environ.setdefault("JOBWATCH_DATA", tempfile.mkdtemp(prefix="jobwatch-test-"))   # never the real ./data
 os.environ["JOBWATCH_GW_DATA"] = tempfile.mkdtemp(prefix="jw-gw-")
 os.environ["JOBWATCH_DEV_MAIL"] = "1"
 os.environ["JOBWATCH_BASE_URL"] = "http://localhost:0"
