@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from jobwatch import llm
 from jobwatch.config import config_store
 from jobwatch.db import database
-from jobwatch.env import PORT, add_log_file, log
+from jobwatch.env import HOST, PORT, add_log_file, log
 from jobwatch.repositories.events import EventRepository
 from jobwatch.services.activity import model_call, record
 from jobwatch.services.documents import backfill_docs, restore_cv_jobs
@@ -112,4 +112,4 @@ def main():
     log.info("jobwatch starting: port %d, ntfy topic: %s", PORT, cfg["ntfy"]["topic"])
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=interview_loop, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
