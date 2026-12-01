@@ -15,19 +15,19 @@ API keys). Nothing is shared between users. The self-hosted single-user mode (`a
 ## Free setup (Oracle Always Free)
 
 1. **VM**: Ampere A1 (ARM, up to 4 OCPU / 24 GB), Ubuntu. Open ports 80 and 443 in the VCN security list and in `iptables`.
-2. **Free name with HTTPS**: create a subdomain at duckdns.org (e.g. `myjobs.duckdns.org`) pointing to the VM's public IP.
+2. **Free name with HTTPS**: create a subdomain at duckdns.org (e.g. `jobserver.duckdns.org`) pointing to the VM's public IP.
 3. **Caddy** (automatic Let's Encrypt), `/etc/caddy/Caddyfile`:
    ```
-   myjobs.duckdns.org {
+   jobserver.duckdns.org {
        reverse_proxy 127.0.0.1:8080
    }
    ```
 4. **Brevo** (free, 300 e-mails/day): create an account, add and verify a sender address (no domain needed), create an
    API key (SMTP & API → API keys).
 5. **Google**: console.cloud.google.com → OAuth consent screen + Credentials → OAuth client ID (Web). Redirect URI:
-   `https://myjobs.duckdns.org/auth/google/callback`.
+   `https://jobserver.duckdns.org/auth/google/callback`.
 6. **Facebook**: developers.facebook.com → app → Facebook Login. Valid OAuth redirect URI:
-   `https://myjobs.duckdns.org/auth/facebook/callback`. Permission `email`.
+   `https://jobserver.duckdns.org/auth/facebook/callback`. Permission `email`.
 7. **Run** (systemd, `/etc/systemd/system/jobwatch-gateway.service`):
    ```
    [Service]
@@ -38,7 +38,7 @@ API keys). Nothing is shared between users. The self-hosted single-user mode (`a
    ```
    `/etc/jobwatch.env` (mode 600):
    ```
-   JOBWATCH_BASE_URL=https://myjobs.duckdns.org
+   JOBWATCH_BASE_URL=https://jobserver.duckdns.org
    JOBWATCH_GW_DATA=/var/lib/jobwatch
    BREVO_API_KEY=...
    JOBWATCH_MAIL_FROM=you@example.com
