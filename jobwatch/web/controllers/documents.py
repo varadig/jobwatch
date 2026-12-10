@@ -8,7 +8,7 @@ from jobwatch import cvgen
 from jobwatch.db import database
 from jobwatch.env import CV_DIR, DATA, DOCS_ROOT, FONT_DIR, PHOTO_PATH, PROFILE_PATH
 from jobwatch.services.documents import (
-    MAX_PDF_BYTES, applications, cv_filename, cv_paths, load_profile, owner_prefix, pdf_from_multipart, pdf_text,
+    MAX_PDF_BYTES, applications, cv_filename, cv_package, cv_paths, docs_package, load_profile, owner_prefix, pdf_from_multipart, pdf_text,
     profile_from_cv_text
 )
 from jobwatch.web.components import page
@@ -24,9 +24,11 @@ class DocumentsController(Controller):
     def register(self, router):
         router.get(r"/cv/([^/]+)", self.cv)
         router.get(r"/cv/([^/]+)/(cv|resume|letter)\.pdf", self.cv_pdf)
+        router.get(r"/cv/([^/]+)/package\.zip", self.cv_zip)
         router.post(r"/cv/([^/]+)/(generate|save|send|photo)", self.cv_action)
         router.get(r"/docs", self.docs)
         router.get(r"/docs/file", self.docs_file)
+        router.get(r"/docs/package\.zip", self.docs_zip)
         router.get(r"/profile", self.profile)
         router.post(r"/profile", self.save_profile)
         router.post(r"/profile/import", self.import_text)
@@ -46,6 +48,15 @@ class DocumentsController(Controller):
             return Response.html(page("Not found", "<p>No PDF yet.</p>"), 404)
         with open(path, "rb") as fh:
             return Response.file(fh.read(), PDF, inline_name=cv_filename(job, kind))
+
+    def cv_zip(self, req):
+        jid = urllib.parse.unquote(req.params[0])
+        with database.connect() as con:
+            job = con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+        pkg = cv_package(job, cv_paths(jid)) if job else None
+        if not pkg:
+            return Response.html(page("Not found", "<p>No documents yet.</p>"), 404)
+        return Response.file(pkg[1], "application/zip", download_name=pkg[0])
 
     def cv_action(self, req):
         jid, act = urllib.parse.unquote(req.params[0]), req.params[1]
@@ -67,6 +78,12 @@ class DocumentsController(Controller):
 
     def docs(self, req):
         return Response.html(docs_page())
+
+    def docs_zip(self, req):
+        pkg = docs_package(req.query.get("company"))
+        if not pkg:
+            return Response.html(page("Not found", "<p>No documents yet.</p>"), 404)
+        return Response.file(pkg[1], "application/zip", download_name=pkg[0])
 
     def docs_file(self, req):
         """A generated file from the documents folder (never anything outside it)."""

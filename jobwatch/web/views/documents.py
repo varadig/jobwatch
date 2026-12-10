@@ -59,14 +59,15 @@ something is missing. Only facts from your CV profile go in; your contact detail
     docs = """<section class="ui-section"><header><div><h2>Documents</h2><p class="ui-desc">Written by %s, %s.</p></div></header>
 <div class="ui-body"><div class="ui-btns"><a class="btn btn-sm btn-primary" href="/cv/%s/cv.pdf" target="_blank">CV (detailed)</a>
 <a class="btn btn-sm btn-primary" href="/cv/%s/resume.pdf" target="_blank">Resume (1 page)</a>
-<a class="btn btn-sm btn-outline" href="/cv/%s/letter.pdf" target="_blank">Cover letter</a></div>
+<a class="btn btn-sm btn-outline" href="/cv/%s/letter.pdf" target="_blank">Cover letter</a>
+<a class="btn btn-sm btn-secondary" href="/cv/%s/package.zip">Download all (zip)</a></div>
 <form method="post" action="/cv/%s/photo" class="ui-inline"><span>Photo on the CV: <b>%s</b></span>
 <button class="btn btn-xs btn-ghost" name="photo" value="%s">%s</button>
 <span class="help">By default no photo for US, UK, Canadian and Australian postings.</span></form>
 <h3 class="ui-h3">%s</h3><p>%s</p>
 <h3 class="ui-h3">Notes for you</h3><ul class="ui-list">%s</ul>
 <p class="help">Folder (on a Mac: Finder → Go → Connect to Server): <code>%s</code></p></div></section>""" % (
-        e(data.get("_model", "") or "Claude"), e(fmt_dt(cv["created"])), qid, qid, qid, qid,
+        e(data.get("_model", "") or "Claude"), e(fmt_dt(cv["created"])), qid, qid, qid, qid, qid,
         "yes" if photo else "no", "off" if photo else "on", "Remove the photo" if photo else "Add a photo",
         e(data["headline"]), e(data["summary"]), notes, e(folder))
     send = """<section class="ui-section"><header><div><h2>Send by e-mail</h2><p class="ui-desc">%s Nothing is sent until you press
@@ -132,13 +133,18 @@ def docs_page():
                 e(info.get("title") or jd), status,
                 e(fmt_dt(info.get("generated"))), (" · %d earlier version(s)" % older) if older else "",
                 wm_html(info.get("work_mode") or "unknown"), e(safe_url(info.get("url", ""))), ic("open_in_new"), files,
-                ('<a class="btn btn-sm btn-primary" href="/cv/%s">Open</a>' % e(urllib.parse.quote(info["job_id"], safe="")))
+                ('<a class="btn btn-sm btn-secondary" href="/cv/%s/package.zip">Zip</a> '
+                 '<a class="btn btn-sm btn-primary" href="/cv/%s">Open</a>' % ((e(urllib.parse.quote(info["job_id"], safe="")),) * 2))
                 if info.get("job_id") else ""))
         if jobs_html:
-            blocks.append('<section class="ui-section"><header><h2>%s</h2><span class="muted" style="font-size:13px">%d posting%s</span></header>%s</section>'
-                          % (e(co), len(jobs_html), "" if len(jobs_html) == 1 else "s", "".join(jobs_html)))
+            blocks.append('<section class="ui-section"><header><h2>%s</h2><span class="muted" style="font-size:13px">%d posting%s</span>'
+                          '<a class="btn btn-sm btn-outline" href="/docs/package.zip?company=%s">Download company (zip)</a></header>%s</section>'
+                          % (e(co), len(jobs_html), "" if len(jobs_html) == 1 else "s", e(urllib.parse.quote(co, safe="")),
+                             "".join(jobs_html)))
     head = """<div class="ui-head"><h1>Documents</h1><p>Every tailored CV, Resume and cover letter, grouped by company. When you regenerate,
-the old version is kept in the <code>korabbi/</code> subfolder. On a Mac: Finder → Go → Connect to Server → <code>%s</code></p></div>""" % e(smb_path(DOCS_ROOT))
+the old version is kept in the <code>korabbi/</code> subfolder. On a Mac: Finder → Go → Connect to Server → <code>%s</code></p>%s</div>""" % (
+        e(smb_path(DOCS_ROOT)), '<div class="ui-btns" style="margin-top:12px"><a class="btn btn-sm btn-secondary" '
+        'href="/docs/package.zip">Download all (zip)</a></div>' if blocks else "")
     empty = ('<section class="ui-section"><div class="ui-body ui-empty">No documents yet. On a posting in the Jobs list, '
              'press “CV + Resume” to create the first one.</div></section>')
     return page("Documents", '<div class="ui">%s%s</div>' % (head, "".join(blocks) or empty))

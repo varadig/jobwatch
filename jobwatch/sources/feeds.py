@@ -7,6 +7,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 from jobwatch.net import http
@@ -205,6 +206,53 @@ class HimalayasSource(JobSource):
                             "description": strip_tags(j.get("description", ""))[:8000], "work_mode": "remote",
                             "logo": j.get("companyLogo") or ""})
             time.sleep(1)
+        return out
+
+
+_AGO_UNITS = {"minute": "minutes", "hour": "hours", "day": "days", "week": "weeks"}
+
+
+def ago_iso(text, now=None):
+    """"2 Hours Ago" -> an ISO time (the listing has no dates); "" when it does not parse."""
+    m = re.search(r"(\d+)\s*(minute|hour|day|week)s?\s+ago", text or "", re.I)
+    if not m:
+        return ""
+    now = now or datetime.now(timezone.utc)
+    return (now - timedelta(**{_AGO_UNITS[m.group(2).lower()]: int(m.group(1))})).replace(microsecond=0).isoformat()
+
+
+class BuiltInSource(JobSource):
+    """Built In: the latest remote tech postings (listing pages; no description there)."""
+
+    key = "builtin"
+    filtering = Filtering.TITLE
+    optional = True
+    min_interval = 120
+
+    def fetch(self, cfg):
+        out, seen = [], set()
+        for page in (1, 2, 3):
+            s = http.get("https://builtin.com/jobs/remote?page=%d" % page)
+            cards = re.split(r'<div id="job-card-', s)[1:]
+            for c in cards:
+                jid = re.match(r"(\d+)", c)
+                a = re.search(r'<a href="(/job/[^"]+)"[^>]*data-id="job-card-title"[^>]*>(.*?)</a>', c, re.S)
+                if not jid or not a or jid.group(1) in seen:
+                    continue
+                seen.add(jid.group(1))
+                comp = re.search(r'data-id="company-title"[^>]*><span>(.*?)</span>', c, re.S)
+                logo = re.search(r'data-id="company-img"[^>]*src="([^"]+)"', c)
+                spans = [strip_tags(x) for x in re.findall(r'<span class="font-barlow text-gray-04">(.*?)</span>', c, re.S)]
+                mode = (spans[0] if spans else "").lower()
+                out.append({"ext_id": jid.group(1), "title": html.unescape(strip_tags(a.group(2))),
+                            "company": html.unescape(strip_tags(comp.group(1))) if comp else "",
+                            "location": html.unescape(spans[1]) if len(spans) > 1 else "",
+                            "url": "https://builtin.com" + a.group(1), "posted": ago_iso(c), "description": "",
+                            "work_mode": "remote" if mode == "remote" else ("hybrid" if "hybrid" in mode else None),
+                            "logo": html.unescape(logo.group(1)) if logo else ""})
+            if not cards:
+                break
+            time.sleep(2)
         return out
 
 

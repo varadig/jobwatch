@@ -3,8 +3,10 @@ import copy
 import json
 import os
 import re
+import io
 import shutil
 import unicodedata
+import zipfile
 from datetime import datetime
 
 from jobwatch import cvgen
@@ -149,6 +151,47 @@ def cv_paths(jid):
 def cv_filename(job, kind):
     base = re.sub(r"[^A-Za-z0-9]+", "_", (job["company"] or "ceg")).strip("_")[:40]
     return "%s_%s_%s.pdf" % (owner_prefix(), {"cv": "CV", "resume": "Resume", "letter": "Cover_Letter"}[kind], base)
+
+
+def cv_package(job, paths):
+    """The posting's CV, resume and cover letter (PDFs and the letter text) in one zip: (file name, bytes), or None when
+    nothing has been generated yet."""
+    files = [(cv_filename(job, k), paths[k]) for k in ("cv", "resume", "letter") if paths.get(k) and os.path.isfile(paths[k])]
+    if not files:
+        return None
+    letter = os.path.join(os.path.dirname(files[0][1]), "Cover_Letter.txt")
+    if os.path.isfile(letter):
+        files.append((cv_filename(job, "letter")[:-4] + ".txt", letter))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, path in files:
+            z.write(path, name)
+    base = re.sub(r"[^A-Za-z0-9]+", "_", (job["company"] or "company")).strip("_")[:40]
+    return "%s_Application_%s.zip" % (owner_prefix(), base), buf.getvalue()
+
+
+def docs_package(company=None, root=DOCS_ROOT):
+    """The current documents of every posting (or of one company's folder) in one zip, kept in company/posting folders:
+    (file name, bytes), or None when there is nothing to pack."""
+    companies = sorted(os.listdir(root)) if os.path.isdir(root) else []
+    if company is not None:
+        companies = [c for c in companies if c == company]
+    wanted = set(doc_names().values()) | {"Cover_Letter.txt"}
+    files = []
+    for co in companies:
+        cdir = os.path.join(root, co)
+        for jd in sorted(os.listdir(cdir)) if os.path.isdir(cdir) else []:
+            d = os.path.join(cdir, jd)
+            files += [("/".join((co, jd, fn)), os.path.join(d, fn)) for fn in sorted(wanted)
+                      if os.path.isfile(os.path.join(d, fn))]
+    if not files:
+        return None
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, path in files:
+            z.write(path, name)
+    base = re.sub(r"[^A-Za-z0-9]+", "_", company or "All").strip("_")[:40]
+    return "%s_Applications_%s.zip" % (owner_prefix(), base), buf.getvalue()
 
 
 def write_job_info(d, job, data, cvrow=None):
