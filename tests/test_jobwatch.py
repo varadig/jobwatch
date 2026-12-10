@@ -96,6 +96,46 @@ class DocumentNames(unittest.TestCase):
         self.assertEqual(names["letter"], "Jane_Doe_Cover_Letter.pdf")
 
 
+class ApplicationPackage(unittest.TestCase):
+    def test_zip_holds_the_three_documents_and_the_letter_text(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = {}
+            for k, fn in (("cv", "a_CV.pdf"), ("resume", "a_Resume.pdf"), ("letter", "a_Cover_Letter.pdf")):
+                paths[k] = os.path.join(d, fn)
+                open(paths[k], "wb").write(b"%PDF " + k.encode())
+            open(os.path.join(d, "Cover_Letter.txt"), "w", encoding="utf-8").write("Dear team")
+            with mock.patch.object(documents, "owner_prefix", lambda prof=None: "Jane_Doe"):
+                name, data = documents.cv_package({"company": "Acme Ltd."}, paths)
+            self.assertEqual(name, "Jane_Doe_Application_Acme_Ltd.zip")
+            z = zipfile.ZipFile(io.BytesIO(data))
+            self.assertEqual(sorted(z.namelist()), ["Jane_Doe_CV_Acme_Ltd.pdf", "Jane_Doe_Cover_Letter_Acme_Ltd.pdf",
+                                                    "Jane_Doe_Cover_Letter_Acme_Ltd.txt", "Jane_Doe_Resume_Acme_Ltd.pdf"])
+            self.assertEqual(z.read("Jane_Doe_CV_Acme_Ltd.pdf"), b"%PDF cv")
+        self.assertIsNone(documents.cv_package({"company": "x"}, {"cv": None, "resume": None, "letter": None}))
+        route, _ = server.ROUTER.match("GET", "/cv/x/package.zip")
+        self.assertIsNotNone(route)
+
+
+class DocumentsBundle(unittest.TestCase):
+    def test_zip_keeps_folders_skips_old_versions_and_filters_by_company(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as root,                 mock.patch.object(documents, "doc_names", lambda prof=None: {"cv": "CV.pdf"}),                 mock.patch.object(documents, "owner_prefix", lambda prof=None: "Jane_Doe"):
+            self.assertIsNone(documents.docs_package(root=root))
+            for rel in ("Acme/Dev/CV.pdf", "Acme/Dev/info.json", "Acme/Dev/korabbi/old/CV.pdf", "Beta/Ops/CV.pdf"):
+                path = os.path.join(root, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "wb").close()
+            name, data = documents.docs_package(root=root)
+            self.assertEqual(name, "Jane_Doe_Applications_All.zip")
+            self.assertEqual(zipfile.ZipFile(io.BytesIO(data)).namelist(), ["Acme/Dev/CV.pdf", "Beta/Ops/CV.pdf"])
+            data = documents.docs_package("Beta", root=root)[1]
+            self.assertEqual(zipfile.ZipFile(io.BytesIO(data)).namelist(), ["Beta/Ops/CV.pdf"])
+            self.assertIsNone(documents.docs_package("..", root=root))
+        route, _ = server.ROUTER.match("GET", "/docs/package.zip")
+        self.assertIsNotNone(route)
+
+
 class Markup(unittest.TestCase):
     def test_known_classes_become_daisyui_components(self):
         out = components.daisify('<div class="card">x</div><span class="badge">b</span><button class="primary sm">go</button>')
@@ -1567,10 +1607,22 @@ class OptionalBoards(unittest.TestCase):
             return registry.BY_KEY[name].fetch(cfg), calls
 
     def test_off_by_default_and_listed(self):
-        for k in ("remoteok", "weworkremotely", "himalayas", "jobicy", "workingnomads", "arbeitnow",
+        for k in ("remoteok", "weworkremotely", "himalayas", "builtin", "jobicy", "workingnomads", "arbeitnow",
                   "remotegamejobs", "workwithindies"):
             self.assertIn(k, models.FETCHED_SOURCES)
             self.assertFalse(config.DEFAULT_CONFIG["sources"].get(k))
+
+    def test_builtin_reads_the_listing_cards(self):
+        card = ('<div id="job-card-42" data-id="job-card"><a href="/company/acme"><img data-id="company-img" src="https://x/l.png"></a>'
+                '<a data-id="company-title"><span>Acme &amp; Co</span></a>'
+                '<h2><a href="/job/node-dev/42" data-id="job-card-title" class="t">Node Dev</a></h2>'
+                '<span>2 Hours Ago</span><span class="font-barlow text-gray-04">Remote</span>'
+                '<span class="font-barlow text-gray-04">Ohio, USA</span></div>')
+        items, calls = self.run_src("builtin", {"page=1": card, "page=2": ""})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([(i["ext_id"], i["title"], i["company"], i["location"], i["work_mode"], i["url"]) for i in items],
+                         [("42", "Node Dev", "Acme & Co", "Ohio, USA", "remote", "https://builtin.com/job/node-dev/42")])
+        self.assertTrue(items[0]["posted"])
 
     def test_remoteok_skips_the_notice(self):
         body = json.dumps([{"legal": "terms"}, {"id": "7", "position": "Node.js Developer", "company": "Acme",
@@ -1624,7 +1676,7 @@ class OptionalBoards(unittest.TestCase):
                                            {"title": "Senior Backend Engineer", "description": "Node.js developer team"}, in_title=True))
         from jobwatch.sources.base import Filtering
         cfg = {"search_terms": ["unity"], "search_filter": {}}
-        for key in ("remoteok", "weworkremotely", "workingnomads", "arbeitnow"):
+        for key in ("remoteok", "weworkremotely", "workingnomads", "arbeitnow", "builtin"):
             source = registry.BY_KEY[key]
             self.assertIs(source.filtering, Filtering.TITLE)
             self.assertEqual(source.search_filter(cfg), ["unity"])   # always narrowed, whatever Settings says

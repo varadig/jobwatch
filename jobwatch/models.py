@@ -11,6 +11,7 @@ SOURCES_INFO = {
     "weworkremotely": ("We Work Remotely", "https://weworkremotely.com/"),
     "himalayas": ("Himalayas", "https://himalayas.app/jobs"),
     "jobicy": ("Jobicy", "https://jobicy.com/"),
+    "builtin": ("Built In", "https://builtin.com/jobs/remote"),
     "workingnomads": ("Working Nomads", "https://www.workingnomads.com/jobs"),
     "arbeitnow": ("Arbeitnow (EU, mostly Germany)", "https://www.arbeitnow.com/"),
     "remotegamejobs": ("Remote Game Jobs", "https://remotegamejobs.com/"),

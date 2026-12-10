@@ -11,3 +11,8 @@ __pycache__/
 .venv/
 venv/
 gateway-data/
+
+# Obsidian per-machine state
+.obsidian/workspace.json
+.obsidian/workspaces.json
+.obsidian/cache
