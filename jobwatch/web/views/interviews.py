@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from jobwatch.config import config_store
 from jobwatch.db import database
-from jobwatch.llm import llm_for
+from jobwatch.llm import llm_for, uses_subscription
 from jobwatch.models import INTERVIEW_STATUS
 from jobwatch.services.interviews.core import calendar_token, fmt_iv_when, interview_cfg, iv_start, rel_when
 from jobwatch.services.interviews.ics import google_calendar_link
@@ -162,8 +162,10 @@ def interviews_page(q, flash=""):
         + '<div><label>Research</label><label class="ui-toggle" style="font-weight:400"><input type="checkbox" '
           'class="toggle toggle-sm toggle-primary" name="iv_research"%s> Research every new interview automatically</label>'
           '<span class="help">Claude searches the web: the company, recent news, the interviewers\' professional background, '
-          'likely questions, using your Anthropic API key (roughly 10–50 cents each; DeepSeek cannot search the web). Off: it runs only when you click “Research the company” on an interview.%s</span></div>' % (
-              chk(ivc["research"]), "" if key else ' Needs a <a href="/settings#ai">Anthropic API key</a>.')
+          'likely questions, using %s (DeepSeek cannot search the web). Off: it runs only when you click “Research the company” on an interview.%s</span></div>' % (
+              chk(ivc["research"]), "your Claude subscription" if uses_subscription(cfg) else
+              "your Anthropic API key (roughly 10–50 cents each)",
+              "" if key else ' Needs a <a href="/settings#ai">Anthropic API key or Claude subscription</a>.')
         + '<div class="wide ui-inline"><button class="btn btn-sm btn-primary">Save</button>'
           '<button class="btn btn-sm btn-outline" formaction="/interviews/scan"%s>%s Check the e-mails now</button></div></form>'
           % ("" if mailbox and ivc["from_mail"] else " disabled", ic("mail"))
@@ -221,7 +223,7 @@ def interview_page(iid, flash="", modal=False):
         research = '<div class="ui-err">The research failed: %s</div>' % e(r["research_error"] or "")
     else:
         research = ('<p class="muted">Not researched yet.%s</p>' % (
-            "" if key else ' Set a <a href="/settings#ai">Anthropic API key</a> to have the company researched.'))
+            "" if key else ' Set up <a href="/settings#ai">Claude</a> to have the company researched.'))
     gcal = google_calendar_link(r)
     info = ('<div class="ui-head"><a href="/interviews" style="font-size:13px">%s Interviews</a><div class="job-head" style="margin-top:6px">%s'
             '<div><h1 id="iv-title">%s</h1><p style="margin-top:2px"><b>%s</b>%s · %d min · %s</p></div></div>'

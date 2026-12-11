@@ -108,7 +108,14 @@ Environment variables (all optional):
 | `ANTHROPIC_API_KEY` | empty | the Claude API key, if not set in Settings |
 | `JOBWATCH_PASSWORD` | empty | if set, every page needs HTTP Basic auth with this password |
 
-The first CV generation needs an Anthropic API key. Without one the rest of the app works.
+The first CV generation needs an AI model: a DeepSeek or Anthropic API key, or a Claude subscription. Without one
+the rest of the app works.
+
+**Claude subscription instead of an API key:** install Claude Code on the machine that runs jobwatch, log in with
+`claude auth login`, then set Settings → AI → “Claude is paid by: Subscription” and “Answers first: Claude”. On a
+server without a browser, create a token with `claude setup-token` and set it as `CLAUDE_CODE_OAUTH_TOKEN` for the
+service. If the program is not on the service's `PATH`, name it in `JOBWATCH_CLAUDE_BIN`. It is for your own use
+only, so the hosted multi-user mode does not offer it.
 
 ## Hosting a demo instance (Docker, Fly.io)
 

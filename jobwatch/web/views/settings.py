@@ -3,6 +3,7 @@ import json
 
 from jobwatch.config import config_store
 from jobwatch.domain.scoring import DESC_MAX, SCORING_KINDS
+from jobwatch.llm import claude_executable, subscription_allowed
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, WORK_MODES
 from jobwatch.services.presets import active_set, preset_label, template_presets
 from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, search_pending
@@ -186,6 +187,15 @@ def settings_page(flash=""):
     ai = cfg.get("llm") or {}
     pick = lambda value, current, label: '<option value="%s"%s>%s</option>' % (value, " selected" if value == current else "", label)
     primary = ai.get("primary") if ai.get("primary") in ("deepseek", "anthropic") else "deepseek"
+    claude_access = ""
+    if subscription_allowed():
+        claude_access = (
+            '<div><label for="llm_claude">Claude is paid by</label><select class="select" id="llm_claude" name="llm_claude">%s%s</select>'
+            '<span class="help">Subscription: your Claude Pro or Max plan, through Claude Code installed and logged in on this '
+            'machine (<span class="ui-mono">claude auth login</span>). The Anthropic API key is then not used; with “Answers '
+            'first: Claude” DeepSeek is not used either. It shares the plan\'s usage limits.%s</span></div>' % (
+                pick("api", ai.get("claude", "api"), "API key"), pick("subscription", ai.get("claude", "api"), "Subscription"),
+                "" if claude_executable() else " <b>The “claude” command was not found.</b>"))
     ai_sec = ui_sec("ai", "AI models", "What writes the tailored CVs, cover letters and recruiter messages, and reads the "
                     "job alert e-mails, interview e-mails and postings. DeepSeek is used first when its key is set, "
                     "Claude is the fallback (or the other way round: pick it below). The keys stay on this machine.",
@@ -199,12 +209,12 @@ def settings_page(flash=""):
         'autocomplete="new-password"><span class="help">The fallback, and the only one that can search the web (the company '
         'research for interviews). A CV costs about 5–15 cents. <a href="https://console.anthropic.com/settings/keys" '
         'target="_blank" rel="noopener">console.anthropic.com → API Keys</a>.</span></div>'
-        '<div><label for="llm_primary">Answers first</label><select class="select" id="llm_primary" name="llm_primary">%s%s</select>'
+        '%s<div><label for="llm_primary">Answers first</label><select class="select" id="llm_primary" name="llm_primary">%s%s</select>'
         '<span class="help">If it fails (no balance, a bad answer), the other one is asked.</span></div>'
         '<div><label for="deepseek_model">DeepSeek model</label><select class="select" id="deepseek_model" name="deepseek_model">%s%s</select>'
         '<span class="help">deepseek-chat is the everyday one; deepseek-reasoner thinks longer, slower and dearer.</span></div>'
         '<div class="wide ui-inline">%s</div></div>' % (
-            set_badge(cfg.get("deepseek_api_key")), set_badge(cfg.get("anthropic_api_key")),
+            set_badge(cfg.get("deepseek_api_key")), set_badge(cfg.get("anthropic_api_key")), claude_access,
             pick("deepseek", primary, "DeepSeek"), pick("anthropic", primary, "Claude"),
             pick("deepseek-chat", ai.get("deepseek_model", "deepseek-chat"), "deepseek-chat"),
             pick("deepseek-reasoner", ai.get("deepseek_model", "deepseek-chat"), "deepseek-reasoner"),

@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.parse
 import urllib.request
@@ -2159,6 +2160,69 @@ class ModelRouter(unittest.TestCase):
         self.assertIn("Save and test the AI connection", settings_view.settings_page())
         out = llm.llm_for(dict(cfg, llm={"primary": "deepseek", "deepseek_model": "nonsense"}))
         self.assertEqual(out.providers[0].model, "deepseek-chat")   # an unknown model falls back to the default
+
+
+class ClaudeSubscription(unittest.TestCase):
+    SCHEMA = {"type": "object", "properties": {"mode": {"type": "string"}}, "required": ["mode"]}
+    CFG = {"anthropic_api_key": "a", "deepseek_api_key": "d", "llm": {"claude": "subscription", "primary": "anthropic"}}
+
+    def cli(self, output, auth="claude.ai"):
+        calls = []
+
+        def run(command, **kw):
+            calls.append((command, kw))
+            out = json.dumps({"loggedIn": True, "authMethod": auth}) if "auth" in command else output
+            return types.SimpleNamespace(stdout=out, stderr="", returncode=0)
+        patches = (mock.patch.object(llm.subprocess, "run", run), mock.patch.object(llm, "claude_executable", lambda: "claude"),
+                   mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "paid", "CLAUDE_CODE_USE_BEDROCK": "1",
+                                                "CLAUDE_CODE_OAUTH_TOKEN": "t"}))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return calls
+
+    def test_no_paid_api_is_used(self):
+        self.assertEqual([type(p) for p in llm.llm_for(self.CFG).providers], [llm.ClaudeCliProvider])
+        second = llm.llm_for(dict(self.CFG, llm={"claude": "subscription", "primary": "deepseek"}))
+        self.assertEqual([type(p) for p in second.providers], [llm.DeepSeekProvider, llm.ClaudeCliProvider])
+
+    def test_the_hosted_mode_ignores_it(self):
+        with mock.patch.dict(os.environ, {"JOBWATCH_NO_SUBSCRIPTION": "1"}):
+            self.assertIsInstance(llm.llm_for(self.CFG).providers[0], llm.AnthropicProvider)
+            self.assertNotIn('name="llm_claude"', settings_view.settings_page())
+        self.assertIn('name="llm_claude"', settings_view.settings_page())
+
+    def test_answer_comes_from_the_cli_without_api_settings(self):
+        calls = self.cli(json.dumps({"type": "result", "subtype": "success", "structured_output": {"mode": "a"},
+                                     "usage": {"input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 4},
+                                     "modelUsage": {"claude-x": {}}}))
+        done = llm.ClaudeCliProvider().json("system", "user", self.SCHEMA)
+        self.assertEqual((done.data, done.model, done.input_tokens, done.output_tokens), ({"mode": "a"}, "claude-x", 5, 4))
+        command, kw = calls[-1]
+        self.assertEqual(kw["input"], "user")
+        self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
+        self.assertNotIn("CLAUDE_CODE_USE_BEDROCK", kw["env"])
+        self.assertEqual(kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "t")
+
+    def test_an_api_login_is_refused(self):
+        calls = self.cli("", auth="api_key")
+        with self.assertRaises(llm.LlmError):
+            llm.ClaudeCliProvider().json("s", "u", self.SCHEMA)
+        self.assertEqual(len(calls), 1)   # no prompt was sent
+
+    def test_errors_are_reported(self):
+        self.cli(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "usage limit reached"}))
+        with self.assertRaises(llm.LlmError) as cm:
+            llm.ClaudeCliProvider().json("s", "u", self.SCHEMA)
+        self.assertIn("usage limit reached", str(cm.exception))
+
+    def test_research_returns_text_and_sources(self):
+        links = 'Web search results\n\nLinks: [{"title":"Found","url":"https://found.example"}]'
+        events = [{"type": "user", "message": {"content": [{"type": "tool_result", "content": links}]}},
+                  {"type": "result", "subtype": "success", "result": "Briefing."}]
+        self.cli("\n".join(map(json.dumps, events)))
+        self.assertEqual(llm.ClaudeCliProvider().research("s", "u"), ("Briefing.", [("Found", "https://found.example")]))
+        self.assertEqual(llm.cli_sources("See [News](https://news.example).", events), [("News", "https://news.example")])
 
 
 class ActivityLog(unittest.TestCase):

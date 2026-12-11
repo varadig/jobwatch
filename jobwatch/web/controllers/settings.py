@@ -56,7 +56,7 @@ def test_llm(cfg):
     """Asks each configured model a trivial question, so a wrong key or an empty balance shows up here and now."""
     llm = llm_for(cfg)
     if not llm:
-        return "No AI key is set: add a DeepSeek or an Anthropic key."
+        return "No AI key is set: add a DeepSeek or an Anthropic key, or turn on the Claude subscription."
     schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
     results = []
     for provider in llm.providers:
