@@ -7,7 +7,7 @@ from jobwatch.services.state import STATE
 from jobwatch.sources.custom import CUSTOM_TYPES
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt
-from jobwatch.web.components import ic, page, progress_html
+from jobwatch.web.components import ic, page, progress_html, search_box
 
 
 def sources_page(flash=""):
@@ -49,22 +49,22 @@ def sources_page(flash=""):
     uns = "".join('<tr><td>%s</td><td class="muted">%s</td></tr>' % (
         ('<a href="%s" target="_blank" rel="noopener">%s %s</a>' % (e(u), e(n), ic("open_in_new"))) if u else e(n), e(why)) for n, u, why in UNSUPPORTED)
     body = """<div class="ui"><div class="ui-head"><h1>Sources</h1><p>Where postings come from, and how the last refresh went.
-Sources are turned on and off in <a href="/settings#search">Settings → Job search</a>.</p></div>%s
+Sources are turned on and off in <a href="/settings#search">Settings → Job search</a>.</p></div>%s%s
 <section class="ui-section" id="refresh"><header><div><h2>Watched sources</h2><p class="ui-desc">Refreshed automatically every %d minutes
 (Remotive at most every 6 hours). To fetch now, tick the sources you want, or use a row's Refresh button.</p></div></header>
 <form method="post" action="/run"><div style="overflow-x:auto"><table class="table ui-table"><thead><tr><th style="width:36px">
 <input type="checkbox" class="checkbox checkbox-sm" aria-label="Select all" onclick="document.querySelectorAll('#refresh tbody input[type=checkbox]:not(:disabled)').forEach(function (c) { c.checked = this.checked; }, this)"></th>
 <th>Source</th><th>Last run</th><th class="num">Fetched</th><th class="num">New</th><th class="num">In the list</th><th>Status</th><th></th></tr></thead>
-<tbody>%s</tbody></table></div>
-<div class="ui-foot"><span class="muted" style="font-size:13px">%s</span><div class="ui-btns">
+<tbody id="src_rows" data-live>%s</tbody></table></div>
+<div class="ui-foot" id="src_foot" data-live><span class="muted" style="font-size:13px">%s</span><div class="ui-btns">
 <button class="btn btn-sm btn-outline" name="all" value="1"%s>Refresh all</button>
 <button class="btn btn-sm btn-primary" name="selected" value="1"%s>Refresh selected</button></div></div></form></section>
-<section class="ui-section"><header><div><h2>Sites that cannot be watched automatically</h2><p class="ui-desc">Check these by hand now and then.</p></div></header>
+<section class="ui-section" data-fold><header><div><h2>Sites that cannot be watched automatically</h2><p class="ui-desc">Check these by hand now and then.</p></div></header>
 <div style="overflow-x:auto"><table class="table ui-table"><thead><tr><th>Site</th><th>Why</th></tr></thead><tbody>%s</tbody></table></div></section></div>""" % (
-        progress_html(), cfg["interval_minutes"], "".join(rows),
+        search_box(".ui-table tbody tr", "section.ui-section", "Search: source name"), progress_html(), cfg["interval_minutes"], "".join(rows),
         "A refresh is running…" if busy else "Only the sources that are turned on can be selected.",
         " disabled" if busy else "", " disabled" if busy else "", uns)
-    return page("Sources", body, flash, refresh=3 if busy else 0)
+    return page("Sources", body, flash, refresh=3 if busy else 30)
 
 
 def custom_source_fields(i, src):

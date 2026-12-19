@@ -15,7 +15,7 @@ from jobwatch.db import database
 from jobwatch.domain.identity import dup_key, url_key
 from jobwatch.domain.scoring import score_job
 from jobwatch.domain.workmode import classify_mode_ex
-from jobwatch.env import DOCS_ROOT, FONT_DIR, PHOTO_PATH, PROFILE_PATH, SMB_BASE, SMB_PREFIX, log
+from jobwatch.env import DOCS_ROOT, FONT_DIR, OWN_CV_PATH, PHOTO_PATH, PROFILE_PATH, SMB_BASE, SMB_PREFIX, log
 from jobwatch.llm import llm_for
 from jobwatch.repositories.jobs import JobRepository
 from jobwatch.util.text import safe_name
@@ -111,6 +111,14 @@ def profile_from_cv_text(text):
     except cvgen.CVError as ex:
         raise ValueError(str(ex))
     return json.dumps(prof, ensure_ascii=False, indent=2)
+
+
+def save_own_cv(data):
+    """Keeps the uploaded PDF, to send it as it is."""
+    if data.startswith(b"%PDF"):
+        os.makedirs(os.path.dirname(OWN_CV_PATH), exist_ok=True)
+        with open(OWN_CV_PATH, "wb") as fh:
+            fh.write(data)
 
 
 def load_profile():
@@ -241,9 +249,11 @@ def cv_generate(jid, description):
     with database.connect() as con:
         job = dict(con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone())
     try:
-        if not llm:
-            raise cvgen.CVError("No AI key is set (Settings → AI).")
-        data = cvgen.tailor(llm, load_profile(), job, description)
+        if llm:
+            data = cvgen.tailor(llm, load_profile(), job, description)
+        else:
+            data = cvgen.untailored(load_profile(), job)
+            data["_model"] = "jobwatch without AI"
         data["_photo"] = cvgen.photo_default(job)
         render_cv_files(jid, data, archive=True)
         with database.connect() as con:
@@ -293,7 +303,7 @@ class Applications:
         return json.loads(con.execute("SELECT data FROM cvs WHERE job_id=?", (jid,)).fetchone()["data"])
 
     def generate(self, jid, description):
-        """Starts writing the documents in the background (Claude)."""
+        """Writes the documents: with a model in the background, without one at once."""
         import threading
         description = (description or "")[:20000]
         with database.connect() as con:
@@ -301,7 +311,12 @@ class Applications:
             con.execute("INSERT INTO cvs(job_id,status,description) VALUES(?, 'running', ?) "
                         "ON CONFLICT(job_id) DO UPDATE SET status='running', error=NULL, description=excluded.description",
                         (jid, description))
-        threading.Thread(target=cv_generate, args=(jid, description), daemon=True).start()
+        with config_store.lock:
+            ai = bool(llm_for(config_store.load()))
+        if ai:
+            threading.Thread(target=cv_generate, args=(jid, description), daemon=True).start()
+        else:
+            cv_generate(jid, description)
         return None
 
     def set_photo(self, jid, on):
@@ -345,7 +360,15 @@ class Applications:
         kinds = {"cv": ["cv"], "resume": ["resume"], "both": ["cv", "resume"]}.get(attach, ["cv"])
         if with_letter:
             kinds.append("letter")
-        files = [(cv_filename(job, k), open(paths[k], "rb").read()) for k in kinds]
+        if attach == "own":
+            kinds = ["own"] + (["letter"] if with_letter else [])
+            paths["own"] = OWN_CV_PATH
+        if not all(paths.get(k) and os.path.isfile(paths[k]) for k in kinds):
+            return "Nothing to attach yet: create the documents or upload your CV first."
+        files = []
+        for k in kinds:
+            with open(paths[k], "rb") as fh:
+                files.append(("%s_CV.pdf" % owner_prefix() if k == "own" else cv_filename(job, k), fh.read()))
         with config_store.lock:
             cfg = config_store.load()
         try:
@@ -354,13 +377,15 @@ class Applications:
         except Exception as ex:
             return "Sending error: %s" % ex
         with database.connect() as con:
-            con.execute("UPDATE cvs SET sent_to=?, sent_at=? WHERE job_id=?", (to, now_iso(), jid))
+            con.execute("INSERT INTO cvs(job_id,status,sent_to,sent_at) VALUES(?, 'sent', ?, ?) ON CONFLICT(job_id) "
+                        "DO UPDATE SET sent_to=excluded.sent_to, sent_at=excluded.sent_at", (jid, to, now_iso()))
             JobRepository(con).set_status(jid, "applied", by="the CV was e-mailed")
             cvrow = con.execute("SELECT * FROM cvs WHERE job_id=?", (jid,)).fetchone()
-        try:
-            write_job_info(os.path.dirname(paths["cv"]), job, json.loads(cvrow["data"]), cvrow)
-        except Exception:
-            log.exception("info.json update")
+        if paths["cv"] and cvrow["data"]:
+            try:
+                write_job_info(os.path.dirname(paths["cv"]), job, json.loads(cvrow["data"]), cvrow)
+            except Exception:
+                log.exception("info.json update")
         return "Sent: %s" % to
 
 

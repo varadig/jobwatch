@@ -1,6 +1,7 @@
 # runtime data: profiles hold personal data, secrets and CVs
 profiles/
 data/
+doc/
 *.db
 *.pdf
 *.png
@@ -10,6 +11,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+gateway-data/
 
 # Obsidian per-machine state
 .obsidian/workspace.json

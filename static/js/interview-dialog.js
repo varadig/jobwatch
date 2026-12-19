@@ -11,8 +11,18 @@ function refreshList() {
 function watch() {
   clearTimeout(timer);
   if (dlg.open && body.querySelector("[data-running]")) timer = setTimeout(function () {
-    load(cur).then(function () { if (!body.querySelector("[data-running]")) refreshList(); });
+    update(cur);
   }, 6000);
+}
+// only the preparation section is replaced: what is typed in the edit form stays
+function update(href) {
+  fetch(href + "?partial=1", {cache: "no-store"}).then(function (r) { if (!r.ok) throw r; return r.text(); }).then(function (h) {
+    var doc = new DOMParser().parseFromString(h, "text/html"), a = body.querySelector("#iv_prep"), b = doc.getElementById("iv_prep");
+    if (cur !== href || !a || !b) return;
+    a.replaceWith(document.importNode(b, true));
+    if (!doc.querySelector("[data-running]")) { body.querySelector("[data-running]").removeAttribute("data-running"); refreshList(); }
+    watch();
+  }).catch(watch);
 }
 function load(href) {
   cur = href;

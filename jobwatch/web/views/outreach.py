@@ -4,10 +4,11 @@ import re
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
+from jobwatch.llm import llm_for
 from jobwatch.services.outreach import ROLE_UNREAD, outreach_role_label
 from jobwatch.util.text import e, safe_url
 from jobwatch.util.timeutil import fmt_dt
-from jobwatch.web.components import ic, page, script
+from jobwatch.web.components import ic, page, script, search_box
 
 OUTREACH_CSS = ""  # the styles are in CSS (shared ui-* blocks + rc-* for this page)
 
@@ -42,13 +43,16 @@ def outreach_page(q, flash=""):
     drafts = [r for r in rows if r["status"] != "sent"]
     sent = [r for r in rows if r["status"] == "sent"]
 
+    ai = bool(llm_for(cfg))
     head = """<div class="ui-head"><h1>Recruiters</h1>
-<p>Claude writes a short, personal first message to each recruiter, based on your CV profile and the role they hire for.
+<p>%s
 LinkedIn does not allow sending from other programs: copy the message and open the profile with one click. E-mails can be sent from here.</p>
 <div class="ui-stats"><span class="badge badge-soft badge-primary">%d draft%s</span><span class="badge badge-soft badge-success">%d sent</span></div></div>""" % (
+        "Claude writes a short, personal first message to each recruiter, based on your CV profile and the role they hire for."
+        if ai else "A first message to each recruiter from a template, to edit by hand (an AI key makes it personal).",
         len(drafts), "" if len(drafts) == 1 else "s", len(sent))
 
-    form = """<section class="ui-section" aria-labelledby="new-h"><header><h2 id="new-h">New messages</h2></header>
+    form = """<section class="ui-section"%s aria-labelledby="new-h"><header><h2 id="new-h">New messages</h2></header>
 <form method="post" action="/outreach/generate" onsubmit="return rsubmit()"><div class="ui-body">
 <div class="ui-step"><span class="ui-num">1</span><div><h3>Who do you write to?</h3>
 <div class="ui-grid">
@@ -83,8 +87,10 @@ LinkedIn does not allow sending from other programs: copy the message and open t
 <div class="wide"><label for="note">Note for Claude</label><input class="input" name="note" id="note" placeholder="e.g. LinkedIn suggested them for the Unity Developer role" autocomplete="off"></div>
 </div></details></div></div>
 </div>
-<div class="ui-foot"><span class="muted" style="font-size:13px">About 1–3 cents per message. Your contact details are not sent to the API.</span>
-<button class="btn btn-primary" id="rgo">Write messages</button></div></form></section>""" % (ch_opts, job_opts)
+<div class="ui-foot"><span class="muted" style="font-size:13px">%s</span>
+<button class="btn btn-primary" id="rgo">Write messages</button></div></form></section>""" % ("%s", ch_opts, job_opts,
+        "About 1–3 cents per message. Your contact details are not sent to the API." if ai else "Free, no AI.")
+    form = form.replace('<section class="ui-section"%s', '<section class="ui-section"' + (" data-fold" if rows and not picked else ""), 1)
 
     draft_html = []
     for r in drafts:
@@ -104,19 +110,19 @@ LinkedIn does not allow sending from other programs: copy the message and open t
             who += ('<div role="alert" class="alert alert-warning alert-soft rc-alert"><span>The posting could not be read (LinkedIn limits requests), '
                     'so this message is not tailored to it. Paste the posting text into “Role they hire for” and write it again.</span></div>')
         if r["status"] == "running":
-            draft_html.append('<article class="rc-draft">%s<p class="rc-role">Claude is writing the message…</p></article>' % who)
+            draft_html.append('<article class="rc-draft" id="draft%d" data-live>%s<p class="rc-role">Claude is writing the message…</p></article>' % (r["id"], who))
             continue
         if r["status"] == "error":
-            draft_html.append("""<article class="rc-draft">%s<div role="alert" class="alert alert-error alert-soft rc-alert"><span>%s</span></div>
+            draft_html.append("""<article class="rc-draft" id="draft%d">%s<div role="alert" class="alert alert-error alert-soft rc-alert"><span>%s</span></div>
 <form method="post" action="/outreach/%d" class="rc-actions"><div><button class="btn btn-sm btn-primary" name="act" value="regen">Try again</button></div>
-<div><button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></form></article>""" % (who, e(r["error"]), oid))
+<div><button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></form></article>""" % (oid, who, e(r["error"]), oid))
             continue
         is_mail = "@" in (r["contact"] or "") and not (r["contact"] or "").startswith("http")
         open_btn = ('<a class="btn btn-sm btn-outline" href="%s" target="_blank" rel="noopener noreferrer">Open profile %s</a>' % (e(safe_url(r["contact"])), ic("open_in_new"))
                     if (r["contact"] or "").startswith("http") else "")
         send_btn = ('<button class="btn btn-sm btn-outline" name="act" value="send" title="Send to %s with the e-mail settings">Send e-mail</button>'
                     % e(r["contact"]) if is_mail and r["channel"] == "email" else "")
-        draft_html.append("""<article class="rc-draft">%s<form method="post" action="/outreach/%d"><div class="rc-fields">
+        draft_html.append("""<article class="rc-draft" id="draft%d">%s<form method="post" action="/outreach/%d"><div class="rc-fields">
 <div><label for="os%d">Subject</label><div class="join" style="width:100%%"><input class="input join-item" id="os%d" name="subject" value="%s" style="flex:1">
 <button type="button" class="btn join-item" id="ocs%d" onclick="ocopy(%d, 1)">Copy</button></div></div>
 <div><label for="om%d">Message</label><textarea class="textarea" id="om%d" name="message" rows="%d" oninput="ocount(%d,%d)">%s</textarea>
@@ -125,7 +131,7 @@ LinkedIn does not allow sending from other programs: copy the message and open t
 <button class="btn btn-sm btn-success btn-soft" name="act" value="sent">Mark as sent</button></div>
 <div><button class="btn btn-sm btn-ghost" name="act" value="save">Save edits</button><button class="btn btn-sm btn-ghost" name="act" value="regen">Rewrite</button>
 <button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></div></form></article>""" % (
-            who, oid, oid, oid, e(r["subject"] or ""), oid, oid, oid, oid, 4 if limit <= 300 else 9, oid, limit,
+            oid, who, oid, oid, oid, e(r["subject"] or ""), oid, oid, oid, oid, 4 if limit <= 300 else 9, oid, limit,
             e(r["message"] or ""), oid, oid, limit, oid, oid, open_btn, send_btn))
     drafts_sec = ('<section class="ui-section" aria-labelledby="dr-h"><header><h2 id="dr-h">Drafts</h2>'
                   '<span class="muted" style="font-size:13px">Edit, copy, send, then mark as sent.</span></header>%s</section>'
@@ -159,5 +165,6 @@ onclick="event.stopPropagation(); oview(%d)">%s</button><div class="muted" style
 <tbody>%s</tbody></table></div></section>%s""" % ("".join(sent_rows), "".join(dialogs))) if sent else ""
 
     busy = any(r["status"] == "running" for r in rows)
-    body = '<div class="ui rc">%s%s%s%s%s</div>%s' % (head, form, drafts_sec, sent_sec, OUTREACH_JS, OUTREACH_FORM_JS)
+    find = search_box(".rc-draft, .rc-sent tbody tr", "section.ui-section", "Search: recruiter, company, role") if rows else ""
+    body = '<div class="ui rc">%s%s%s%s%s%s</div>%s' % (head, find, form, drafts_sec, sent_sec, OUTREACH_JS, OUTREACH_FORM_JS)
     return page("Recruiters", body, flash, refresh=3 if busy else 0)

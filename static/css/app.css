@@ -103,6 +103,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:7px 9px;border-bottom:1p
 .files{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
 @media (max-width:700px){.job{grid-template-columns:42px 1fr}.acts{grid-column:1/-1;flex-direction:row;flex-wrap:wrap;min-width:0}
 .acts .icons{justify-content:flex-start}.score{width:42px;height:42px}.bucket{top:88px}.row-chips .lbl{width:100%}}
+.s-hide{display:none!important}
+.pg-search{display:flex;flex-wrap:wrap;width:100%;margin-bottom:14px}.pg-search input{flex:1;width:100%}.pg-search p{margin:8px 0 0}
 /* shared page building blocks (ui-*) and the Recruiters page (rc-*) */
 .ui-table td,.ui-table th{vertical-align:middle;font-size:14px}.ui-table .num{text-align:right}.ui-table td.when{white-space:nowrap;color:var(--muted)}
 .ui-table tr.off td{opacity:.55}.ui-err{font-size:12px;color:var(--bad);margin-top:3px;max-width:42ch}
@@ -243,3 +245,45 @@ section.ui-section{scroll-margin-top:70px}
 .lg-kinds{padding:0}.lg-kinds>summary{cursor:pointer;padding:14px 18px;font-weight:650}.lg-kinds ul{margin:0;padding:0 18px 16px 36px;list-style:disc;font-size:13.5px}
 .hist{margin:8px 0;padding:0;list-style:none;font-size:13px}.hist li{padding:3px 0;border-bottom:1px solid var(--line)}.hist .when{color:var(--muted);font-family:var(--font-mono,ui-monospace,monospace);font-size:12px;margin-right:6px}
 .ui .lg-filters select.select,.ui .lg-filters input.input{width:auto}
+.jw-new{position:fixed;right:16px;bottom:16px;z-index:50;box-shadow:0 6px 20px rgb(0 0 0/.3)}
+.jw-toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;width:auto;max-width:90vw}
+.jw-toast[hidden]{display:none}
+
+/* ---- layout: one accent, an 8px spacing scale, one thing at a time ---- */
+body{font-size:15px;line-height:1.6}
+.bar{padding:8px 24px;gap:24px}
+main{padding:32px 24px 64px}
+nav.tabs{gap:4px}
+nav.tabs .tab{display:inline-flex;align-items:center;padding:8px 12px;border-radius:8px;color:var(--muted);font-weight:500;cursor:pointer;height:auto}
+nav.tabs .tab:hover{background:var(--soft);text-decoration:none;color:var(--fg)}
+nav.tabs .tab.tab-active{background:var(--acc-soft);color:var(--acc)}
+.nav-more{position:relative}.nav-more>summary{list-style:none}.nav-more>summary::-webkit-details-marker{display:none}
+.nav-more>div{position:absolute;top:calc(100% + 4px);left:0;z-index:20;display:flex;flex-direction:column;min-width:160px;padding:8px;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 8px 24px rgba(0,0,0,.2)}
+.ui-head{margin:0 0 24px}.ui-head h1{font-size:28px;line-height:1.25}
+.ui-section{margin-bottom:24px}.ui-section>header{padding:16px 24px}.ui-body{padding:24px}.ui-foot{padding:16px 24px}
+.ui-row{padding:16px 24px}
+.ui-grid,.ui-grid3{gap:24px 16px}
+.pg-search{margin-bottom:24px}
+/* a folded section shows its title only; the whole header opens it */
+section[data-fold]>header{cursor:pointer}
+section[data-fold]>header::after{content:"▸";margin-left:auto;color:var(--muted)}
+section[data-fold].open>header::after,body.searching section[data-fold]>header::after{content:"▾"}
+body:not(.searching) section[data-fold]:not(.open)>header{border-bottom:0}
+body:not(.searching) section[data-fold]:not(.open)>:not(header){display:none}
+/* settings: one section at a time (all the matching ones while searching) */
+body:not(.searching) .ui-layout.tabbed section.ui-section:not(.on){display:none}
+.ui-side a.on{background:var(--acc-soft);color:var(--acc)}
+/* jobs: quieter header, counters in one line, cards with the essentials */
+.ui-headline{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+details.add-job>summary{list-style:none}details.add-job[open]{flex-basis:100%}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:16px;background:none;box-shadow:none;overflow:visible}
+.stat{display:inline-flex;align-items:baseline;gap:8px;padding:0;background:none;border:0;width:auto;color:var(--muted)}
+.stat b{display:inline;font-size:18px;color:var(--fg)}
+.job{padding:16px 24px;margin-bottom:12px;gap:8px 16px;border-left-width:3px}
+.job .chips,.ui-row .chips,.jd .chips{border:0;padding:0;min-height:0;background:none;margin-top:8px}
+.job .why-hits,.chips:empty{display:none!important}
+.job .chip{cursor:default}
+.acts .icons button{color:var(--muted)}
+.listhead{margin:24px 0 8px}
+@media (max-width:700px){main{padding:16px 16px 48px}.bar{padding:8px 16px;gap:8px}.ui-body,.ui-section>header,.ui-row,.ui-foot{padding-left:16px;padding-right:16px}}

@@ -9,7 +9,7 @@ from jobwatch.services.presets import active_set, preset_label, template_presets
 from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, search_pending
 from jobwatch.sources.registry import OPTIONAL_BOARDS, SEARCH_FILTERABLE
 from jobwatch.util.text import e
-from jobwatch.web.components import page, script, ui_field, ui_sec, ui_toggle, wm_html
+from jobwatch.web.components import page, script, search_box, ui_field, ui_sec, ui_toggle, wm_html
 from jobwatch.web.views.sources import custom_sources_card
 
 SETTINGS_NAV = (("presets", "Presets"), ("notify", "Notifications"), ("search", "Job search"), ("own", "Own sources"), ("mail", "E-mail alerts"), ("scoring", "Scoring"),
@@ -197,7 +197,8 @@ def settings_page(flash=""):
                 pick("api", ai.get("claude", "api"), "API key"), pick("subscription", ai.get("claude", "api"), "Subscription"),
                 "" if claude_executable() else " <b>The “claude” command was not found.</b>"))
     ai_sec = ui_sec("ai", "AI models", "What writes the tailored CVs, cover letters and recruiter messages, and reads the "
-                    "job alert e-mails, interview e-mails and postings. DeepSeek is used first when its key is set, "
+                    "job alert e-mails, interview e-mails and postings. Optional: without a key jobwatch still collects, scores, "
+                    "notifies, and builds documents and messages from your profile and templates. DeepSeek is used first when its key is set, "
                     "Claude is the fallback (or the other way round: pick it below). The keys stay on this machine.",
         '<div class="ui-grid"><div><label for="deepseek_api_key">DeepSeek API key %s</label>'
         '<input class="input" id="deepseek_api_key" type="password" name="deepseek_api_key" placeholder="Leave empty to keep" '
@@ -233,7 +234,7 @@ def settings_page(flash=""):
 
     nav = "".join('<a href="#%s">%s</a>' % (a, l) for a, l in SETTINGS_NAV)
     body = ('<div class="ui"><div class="ui-head"><h1>Settings</h1><p>Notifications, job sources, scoring and API keys. '
-            'Changes take effect after you save.</p></div>'
+            'Changes take effect after you save.</p></div>%s'
             '<div class="ui-layout"><nav class="ui-side" aria-label="Settings sections">%s</nav><div>'
             '<form method="post" action="/settings" id="settings">%s%s%s%s%s%s%s'
             '<input type="hidden" name="next" id="settings_next" value="">'
@@ -246,6 +247,7 @@ def settings_page(flash=""):
             'id="leave_stay">Stay here</button><button type="button" class="btn btn-outline" id="leave_discard">Don\'t save'
             '</button><button type="button" class="btn btn-primary" id="leave_save">Save</button></div></div>'
             '<form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>') % (
+        search_box(".ui-layout section.ui-section", "", "Quick search in the settings", ".ui-grid > div"),
         nav, presets, notify, search, own, scoring, ai_sec, general, danger, e(KEPT_ON_NEW_SEARCH))
     return page("Settings", body + '<script type="application/json" id="jw_scoring">%s</script>' % json.dumps(
         {k: {"t": list(t), "rest": r} for k, (t, r) in SCORING_KINDS.items()}) + CHIPS_JS + LEAVE_JS,

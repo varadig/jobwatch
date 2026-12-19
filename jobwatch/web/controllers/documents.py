@@ -6,10 +6,10 @@ import urllib.parse
 
 from jobwatch import cvgen
 from jobwatch.db import database
-from jobwatch.env import CV_DIR, DATA, DOCS_ROOT, FONT_DIR, PHOTO_PATH, PROFILE_PATH
+from jobwatch.env import CV_DIR, DATA, DOCS_ROOT, FONT_DIR, OWN_CV_PATH, PHOTO_PATH, PROFILE_PATH
 from jobwatch.services.documents import (
     MAX_PDF_BYTES, applications, cv_filename, cv_package, cv_paths, docs_package, load_profile, owner_prefix, pdf_from_multipart, pdf_text,
-    profile_from_cv_text
+    profile_from_cv_text, save_own_cv
 )
 from jobwatch.web.components import page
 from jobwatch.web.controllers.base import Controller
@@ -34,6 +34,8 @@ class DocumentsController(Controller):
         router.post(r"/profile/import", self.import_text)
         router.post(r"/profile/import-pdf", self.import_pdf)
         router.get(r"/base-cv\.pdf", self.base_cv)
+        router.get(r"/own-cv\.pdf", self.own_cv)
+        router.post(r"/profile/own-cv/delete", self.delete_own_cv)
 
     # ---- a posting's documents
     def cv(self, req):
@@ -121,6 +123,8 @@ class DocumentsController(Controller):
         if len(data) > MAX_PDF_BYTES:
             return Response.html(profile_page("The file is too large (max. 10 MB)."))
 
+        save_own_cv(data)
+
         def text():
             try:
                 return pdf_text(data)
@@ -130,12 +134,23 @@ class DocumentsController(Controller):
 
     @staticmethod
     def _import(text_source):
-        """Claude turns an existing CV into the profile; it is shown in the editor to check before saving."""
+        """An existing CV turned into the profile; it is shown in the editor to check before saving."""
         try:
             prefill = profile_from_cv_text(text_source())
             return Response.html(profile_page("Check the preview, then save it.", prefill=prefill))
         except ValueError as ex:
             return Response.html(profile_page("Failed: %s" % ex))
+
+    def own_cv(self, req):
+        if not os.path.isfile(OWN_CV_PATH):
+            return Response.html(page("Not found", "<p>No uploaded CV.</p>"), 404)
+        with open(OWN_CV_PATH, "rb") as fh:
+            return Response.file(fh.read(), PDF, inline_name="%s_CV.pdf" % owner_prefix())
+
+    def delete_own_cv(self, req):
+        if os.path.isfile(OWN_CV_PATH):
+            os.remove(OWN_CV_PATH)
+        return Response.redirect("/profile", "The uploaded CV is removed.")
 
     def base_cv(self, req):
         """The CV from the profile, not tailored to a posting (?photo=0: without the photo)."""

@@ -325,6 +325,48 @@ class CvImport(unittest.TestCase):
         self.assertTrue({"name", "experience", "contact"} <= set(cvgen.PROFILE_SCHEMA["required"]))
 
 
+class WithoutAi(unittest.TestCase):
+    CV = """Jane Doe
+Senior Unity Developer
+jane@example.com | +36 30 123 4567 | linkedin.com/in/janedoe
+Experience
+Acme Games | Lead Developer
+2019 – present
+- Shipped two mobile games
+Beta Kft, Developer, 2015 - 2019
+- UI systems
+Skills
+Engines: Unity, Godot
+Languages
+English, Hungarian
+"""
+
+    def test_cv_text_is_parsed_into_the_profile(self):
+        with mock.patch.object(documents, "llm_for", lambda cfg: llm.Llm()):
+            prof = json.loads(documents.profile_from_cv_text(self.CV))
+        self.assertEqual(prof["name"], "Jane Doe")
+        self.assertEqual(prof["contact"]["email"], "jane@example.com")
+        self.assertEqual(prof["contact"]["phone"], "+36 30 123 4567")
+        self.assertEqual([x["period"] for x in prof["experience"]], ["2019 – present", "2015 - 2019"])
+        self.assertEqual(prof["experience"][0]["heading"], "Acme Games | Lead Developer")
+        self.assertEqual(prof["experience"][0]["bullets"], ["Shipped two mobile games"])
+        self.assertEqual(prof["skills"], [{"group": "Engines", "items": ["Unity", "Godot"]}])
+        self.assertEqual(prof["languages"], "English, Hungarian")
+
+    def test_text_without_headings_keeps_every_line(self):
+        prof = cvgen.profile_from_text(None, "Jane Doe\nDeveloper\nMade games at Acme")
+        self.assertEqual(prof["experience"][0]["bullets"], ["Made games at Acme"])
+
+    def test_documents_and_message_come_from_the_profile(self):
+        prof = cvgen.DEFAULT_PROFILE
+        job = {"title": "Developer", "company": "Acme"}
+        data = cvgen.untailored(prof, job)
+        self.assertTrue(set(cvgen.SCHEMA["required"]) <= set(data))
+        msg = cvgen.outreach_template(prof, {"name": "Anna Kovacs"}, job, "linkedin_note", "en")
+        self.assertIn("Anna", msg["message"])
+        self.assertLessEqual(len(msg["message"]), 300)
+
+
 class LinkedInEnrichment(unittest.TestCase):
     def _con(self):
         database.init()
@@ -1684,6 +1726,25 @@ class OptionalBoards(unittest.TestCase):
             self.assertFalse(source.keeps(["unity"], data))
         self.assertTrue(registry.BY_KEY["remotegamejobs"].keeps(["unity"], data))   # a game board: the description counts
         self.assertEqual(registry.BY_KEY["meetfrank"].search_filter(cfg), [])       # optional: off in Settings
+
+
+class LiveUpdates(unittest.TestCase):
+    def test_pages_poll_in_the_background_instead_of_reloading(self):
+        h = components.page("X", "", refresh=3)
+        self.assertIn('<body data-poll="3">', h)
+        self.assertIn("js/live.js", h)
+        self.assertNotIn("location.reload", h)
+        self.assertIn('id="jw_running" data-live', h)
+
+    def test_profile_import_runs_in_the_background(self):
+        from jobwatch.web.views.documents import profile_page
+        h = profile_page()
+        self.assertIn("js/profile-import.js", h)
+        self.assertIn('id="import_note"', h)
+
+    def test_progress_container_is_there_when_idle(self):
+        with mock.patch.dict(state.STATE, {"progress": None, "enrich": None}):
+            self.assertIn('id="jw_progress" data-live', components.progress_html())
 
 
 class HeaderRefreshMenu(unittest.TestCase):

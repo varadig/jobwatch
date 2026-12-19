@@ -15,7 +15,7 @@ from jobwatch.services.interviews.mailboxes import APP_PASSWORD_HELP, interview_
 from jobwatch.services.logos import logo_files
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt
-from jobwatch.web.components import ic, logo_html, md_html, page, script, ui_field, ui_sec
+from jobwatch.web.components import ic, logo_html, md_html, page, script, search_box, ui_field, ui_sec
 
 
 def mailboxes_html(cfg):
@@ -179,8 +179,10 @@ def interviews_page(q, flash=""):
           % e(feed))
     boxes = ui_sec("mailboxes", "Mailboxes", "Where interview invitations can arrive. Add every address you gave to "
                    "employers or job sites.", mailboxes_html(cfg))
-    return page("Interviews", '<div class="ui">%s%s<div id="iv_lists">%s%s</div>%s%s</div>' % (
-        head, add, upcoming, old, settings, boxes) + IV_MODAL, flash)
+    find = search_box("#iv_lists .iv", "#iv_lists .ui-section", "Search: company, role, person, place") if rows else ""
+    settings, boxes = (s.replace('<section class="ui-section"', '<section class="ui-section" data-fold', 1) for s in (settings, boxes))
+    return page("Interviews", '<div class="ui">%s%s%s<div id="iv_lists">%s%s</div>%s%s</div>' % (
+        head, find, add, upcoming, old, settings, boxes) + IV_MODAL, flash)
 
 
 def interview_page(iid, flash="", modal=False):
@@ -217,7 +219,7 @@ def interview_page(iid, flash="", modal=False):
                 '<li><a href="%s" target="_blank" rel="noopener noreferrer">%s</a></li>' % (e(u), e(t[:120])) for t, u in srcs[:40])))
             if srcs else "", e(fmt_dt(r["research_at"])))
     elif rs == "running":
-        research = ('<p>%s Claude is researching the company and the interviewers… This takes a minute or two; the page '
+        research = ('<p>%s Claude is researching the company and the interviewers… This takes a minute or two; this '
                     'updates by itself.</p>' % ic("hourglass_top"))
     elif rs == "error":
         research = '<div class="ui-err">The research failed: %s</div>' % e(r["research_error"] or "")
@@ -245,15 +247,15 @@ def interview_page(iid, flash="", modal=False):
         ('<a class="btn btn-sm btn-ghost" href="/cv/%s">The posting and your CV</a>' % e(urllib.parse.quote(job["id"], safe="")))
         if job else "")
     body = (info
-            + ui_sec("prep", "Preparation", "", research
-                     + '<form method="post" action="/interviews/%d" class="ui-inline" style="margin-top:12px">%s</form>' % (r["id"], acts))
+            + '<div id="iv_prep"%s>%s</div>' % (" data-live" if rs == "running" else "", ui_sec("prep", "Preparation", "", research
+                     + '<form method="post" action="/interviews/%d" class="ui-inline" style="margin-top:12px">%s</form>' % (r["id"], acts)))
             + (ui_sec("notes", "Notes", "", '<p style="white-space:pre-wrap">%s</p>' % e(r["notes"])) if r["notes"] else "")
             + '<details class="ui-section iv-add"><summary>Edit</summary><div class="ui-body">%s'
               '<form method="post" action="/interviews/%d" style="margin-top:14px"><details><summary class="text-error" '
               'style="cursor:pointer">Delete this interview…</summary><button class="btn btn-sm btn-error" name="act" '
               'value="delete" style="margin-top:8px">Yes, delete it</button></details></form></div></details>' % (
                   iv_form(r, action="/interviews/%d" % r["id"]), r["id"]))
-    if modal:   # no back link; while the research runs the dialog reloads itself (data-running)
+    if modal:   # no back link; while the research runs the dialog updates itself (data-running)
         body = body.replace('<a href="/interviews" style="font-size:13px">%s Interviews</a>' % ic("arrow_back"), "", 1)
         return '<div class="ui iv-m"%s>%s</div>' % (' data-running="1"' if rs == "running" else "", body)
     return page("Interview: %s" % (r["company"] or "?"), '<div class="ui">%s</div>' % body, flash,
@@ -262,7 +264,7 @@ def interview_page(iid, flash="", modal=False):
 
 # Interviews page: an interview opens in a dialog (Ctrl/Cmd or middle click: its own page). Its buttons and forms are
 # sent in the background: the dialog shows the result, the lists behind it are refreshed, and a deleted one closes it.
-# While Claude researches, the dialog reloads itself every few seconds.
+# While Claude researches, the dialog updates its preparation section every few seconds.
 IV_MODAL = """<dialog id="iv_dlg" class="modal" aria-labelledby="iv-title"><div class="modal-box jd-modal">
 <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost jd-close" aria-label="Close">""" + ic("close") + """</button></form>
 <div id="iv_dlg_body"></div></div><form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>

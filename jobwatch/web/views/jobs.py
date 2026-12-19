@@ -202,13 +202,12 @@ def jobs_page(q):
 <div class="row-chips"><span class="lbl">Source</span>%s<span class="muted" style="font-size:12.5px">click several to combine</span></div>
 <div class="row-chips"><span class="lbl">Sort</span>%s</div>
 <div class="row-chips"><span class="lbl">Age</span>%s</div>
-<details class="ui-more"%s><summary>More filters: score, search</summary>
-<form class="filters" method="get">%s
+<details class="ui-more"%s><summary>More filters: score</summary>
+<form class="filters" method="get">%s<input type="hidden" name="q" value="%s">
 <label class="ui-inline" style="margin:0;font-weight:400">Min. score <input class="input input-sm" type="number" name="min" value="%d" style="width:80px"></label>
-<input class="input input-sm" type="search" name="q" value="%s" placeholder="Search: title, company, location" aria-label="Search" style="width:260px">
 <button class="btn btn-sm btn-primary">Filter</button><a class="btn btn-sm btn-ghost" href="/?reset=1">Reset filters</a></form></details></div></div></div></section>
 """ % (
-        ic("tune"), " · ".join(picked_labels), ic("expand_more"), st_chips, wm_chips, src_chips, sort_chips, age_chips, more_open, hidden_inputs, mn, e(text))
+        ic("tune"), " · ".join(picked_labels), ic("expand_more"), st_chips, wm_chips, src_chips, sort_chips, age_chips, more_open, hidden_inputs, e(text), mn)
     head = """<div class="listhead"><span><b>%d</b> posting%s · age refers to <b>%s</b> · notifications from %d pts</span>
 <form method="post" action="/mark-all-seen"><button class="btn btn-sm btn-ghost">Mark all new as seen</button></form></div>""" % (
         total, " (first 300 shown)" if total > 300 else "", "collected" if sort == "seen" else "posted",
@@ -266,13 +265,17 @@ def jobs_page(q):
         cards.append('<section class="ui-section"><div class="ui-body ui-empty">No postings match the filters. '
                      'Loosen them, or press “Refresh” to fetch new ones.</div></section>')
     busy = bool(STATE.get("progress") or STATE.get("enrich") or STATE["running"])
-    top = ('<div class="ui-head"><h1>Jobs</h1>'
+    find = ('<form method="get" class="join pg-search">%s<input type="hidden" name="min" value="%d">'
+            '<input class="input join-item" type="search" name="q" value="%s" placeholder="Search: title, company, location" '
+            'aria-label="Search"><button class="btn btn-primary join-item">Search</button></form>') % (hidden_inputs, mn, e(text))
+    top = ('<div class="ui-head ui-headline"><h1>Jobs</h1><details class="add-job"><summary class="btn btn-sm btn-ghost">+ Add posting</summary>'
            '<form method="post" action="/add-job" class="join ui-addjob"><input class="input input-sm join-item" type="url" name="url" required '
            'placeholder="Found a posting elsewhere? Paste its link to add it" aria-label="Link of a posting to add">'
-           '<button class="btn btn-sm btn-primary btn-outline join-item">Add posting</button></form></div>')
-    return page("Jobs", '<div class="ui">%s%s%s%s%s%s</div>' % (top, progress_html(), stats, filt, head, "".join(cards))
+           '<button class="btn btn-sm btn-primary btn-outline join-item">Add posting</button></form></details></div>')
+    return page("Jobs", '<div class="ui">%s%s%s%s%s<div id="job_list" style="display:contents">%s</div></div>' % (
+                    top, progress_html(), stats, find + filt, head, "".join(cards))
                 + FILTERS_JS + JD_PREVIEW_JS + JOB_MODAL,
-                q.get("msg", ""), refresh=3 if busy else 0)
+                q.get("msg", ""), refresh=3 if busy else 30)
 
 
 def job_detail_html(jid, back="/", modal=False):

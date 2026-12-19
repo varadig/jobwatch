@@ -40,8 +40,6 @@ def outreach_generate(oid):
         with config_store.lock:
             cfg = config_store.load()
         llm = llm_for(cfg)
-        if not llm:
-            raise cvgen.CVError("No AI key is set (Settings → AI).")
         with database.connect() as con:
             r = dict(con.execute("SELECT * FROM outreach WHERE id=?", (oid,)).fetchone())
             job = con.execute("SELECT * FROM jobs WHERE id=?", (r["job_id"],)).fetchone() if r["job_id"] else None
@@ -49,8 +47,11 @@ def outreach_generate(oid):
             r["role_text"] = resolve_role(r["role_ref"])
             with database.connect() as con:
                 con.execute("UPDATE outreach SET role_text=? WHERE id=?", (r["role_text"], oid))
-        data = cvgen.outreach_message(llm, load_profile(), r, dict(job) if job else None,
-                                      r["channel"], r["language"], r["note"] or "")
+        if llm:
+            data = cvgen.outreach_message(llm, load_profile(), r, dict(job) if job else None,
+                                          r["channel"], r["language"], r["note"] or "")
+        else:
+            data = cvgen.outreach_template(load_profile(), r, dict(job) if job else None, r["channel"], r["language"])
         with database.connect() as con:
             con.execute("UPDATE outreach SET status='draft', error=NULL, subject=?, message=?, model=? WHERE id=?",
                         (data["subject"], data["message"], data["_model"], oid))

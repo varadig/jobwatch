@@ -9,6 +9,7 @@ import os
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the project folder (above the package)
 DATA = os.environ.get("JOBWATCH_DATA", os.path.join(BASE, "data"))
 PORT = int(os.environ.get("JOBWATCH_PORT", "8090"))
+HOST = os.environ.get("JOBWATCH_HOST", "0.0.0.0")   # the multi-user gateway starts workers on 127.0.0.1
 
 CFG_PATH = os.path.join(DATA, "config.json")
 PROFILE_PATH = os.path.join(DATA, "profile.json")
@@ -16,6 +17,7 @@ DB_PATH = os.path.join(DATA, "jobs.db")
 CV_DIR = os.path.join(DATA, "cv")
 LOGO_DIR = os.path.join(DATA, "logos")   # company logos, downloaded once and served from here
 PHOTO_PATH = os.path.join(DATA, "photo.png")
+OWN_CV_PATH = os.path.join(DATA, "own_cv.pdf")   # the uploaded CV, sent as it is
 
 FONT_DIR = os.path.join(BASE, "fonts")
 TEMPLATE_DIR = os.path.join(BASE, "templates")

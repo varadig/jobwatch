@@ -163,20 +163,6 @@ def daisify(html):
     return html
 
 
-# Reloads the page every N seconds while something runs, but not while the user is busy with it:
-# a section they opened, a field they are typing in, or an open dialog postpones the reload.
-SOFT_REFRESH = """<script>(function () {
-  var touched = false;
-  document.addEventListener('click', function (ev) { if (ev.target.closest && ev.target.closest('summary')) touched = true; }, true);
-  function busy() {
-    var a = document.activeElement;
-    return (touched && document.querySelector('details[open]')) || document.querySelector('dialog[open]') ||
-      (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
-  }
-  setTimeout(function tick() { if (busy()) { setTimeout(tick, 3000); } else { location.reload(); } }, %d * 1000);
-})();</script>"""
-
-
 def refresh_menu():
     """Header: "Refresh all" fetches every source; hovering it (or tabbing into it) shows the switched-on sources, to
     refresh only the ticked ones. One form: "Refresh all" sends no "selected", so the ticks do not matter for it."""
@@ -216,24 +202,37 @@ def script(name):
     return '<script src="%s"></script>' % asset_url("js/%s.js" % name)
 
 
+def search_box(items, group="", placeholder="Search", fields=""):
+    """A quick search that hides the non-matching items of the page as you type (static/js/search.js)."""
+    return ('<div class="pg-search"><input class="input" type="search" data-search="%s" data-group="%s" data-fields="%s" '
+            'placeholder="%s" aria-label="%s" autocomplete="off"><p id="search_none" class="muted" role="status" hidden>'
+            'Nothing matches.</p></div>') % (e(items), e(group), e(fields), e(placeholder), e(placeholder))
+
+
 def page(title, body, flash="", refresh=0):
+    """refresh: seconds between background updates of the page's [data-live] parts (0: none); see live.js."""
     cur = getattr(REQ, "path", "/")
-    tabs = [("/", "Jobs"), ("/docs", "Documents"), ("/outreach", "Recruiters"), ("/interviews", "Interviews"),
-            ("/sources", "Sources"),
-            ("/profile", "CV profile"), ("/settings", "Settings"), ("/log", "Log")]
-    nav = "".join('<a role="tab" class="tab%s" href="%s">%s</a>' % (
-        " tab-active" if (cur == h or (h == "/" and cur.startswith("/cv/"))) else "", h, l) for h, l in tabs)
+    # the daily pages are in the bar; the set-up pages are one click away, under "More"
+    tabs = [("/", "Jobs"), ("/docs", "Documents"), ("/outreach", "Recruiters"), ("/interviews", "Interviews")]
+    more = [("/profile", "CV profile"), ("/sources", "Sources"), ("/settings", "Settings"), ("/log", "Log")]
+    on = lambda h: cur == h or (h == "/" and cur.startswith("/cv/"))
+    link = lambda h, l: '<a class="tab%s" href="%s"%s>%s</a>' % (
+        " tab-active" if on(h) else "", h, ' aria-current="page"' if on(h) else "", l)
+    here = next((l for h, l in more if on(h)), "")
+    nav = "".join(link(h, l) for h, l in tabs) + (
+        '<details class="nav-more"><summary class="tab%s">%s ▾</summary><div>%s</div></details>' % (
+            " tab-active" if here else "", here or "More", "".join(link(h, l) for h, l in more)))
     running = '<span class="badge badge-soft badge-warning">' + ic("hourglass_top") + ' refresh running…</span>' if STATE["running"] else ""
-    return ("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s
+    return ("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <script>document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";</script>
 %s
 <title>%s · jobwatch</title>
 <link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5b5bd6">
-<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.0" rel="stylesheet" type="text/css"><link rel="stylesheet" href="%s"></head><body><header><div class="bar"><span class="brand">%s jobwatch</span><nav class="tabs tabs-box tabs-sm">%s</nav>
-<div class="right">%s%s</div></div></header>
-<main>%s%s</main>%s</body></html>"""
-            % ((SOFT_REFRESH % refresh) if refresh else "", script("app"), e(title), asset_url("css/app.css"), ic("work"), nav, running, refresh_menu(),
-               '<div class="alert alert-info flash">%s</div>' % e(flash) if flash else "", daisify(body), CLEAR_DIALOG))
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.0" rel="stylesheet" type="text/css"><link rel="stylesheet" href="%s"></head><body data-poll="%d"><header><div class="bar"><span class="brand">%s jobwatch</span><nav class="tabs">%s</nav>
+<div class="right"><span id="jw_running" data-live style="display:contents">%s</span>%s</div></div></header>
+<main>%s%s</main>%s%s%s</body></html>"""
+            % (script("app"), e(title), asset_url("css/app.css"), refresh, ic("work"), nav, running, refresh_menu(),
+               '<div class="alert alert-info flash">%s</div>' % e(flash) if flash else "", daisify(body), CLEAR_DIALOG, script("live"), script("search") + script("ui")))
 
 
 CLEAR_DIALOG = """<dialog id="clear_dlg" class="modal" aria-labelledby="clear_h"><form method="post" action="/reset-jobs" class="modal-box">
@@ -259,8 +258,6 @@ def progress_html():
     """Live status bar: per-source progress of a refresh and the background description fetch."""
     prog = STATE.get("progress")
     enr = STATE.get("enrich")
-    if not prog and not enr:
-        return ""
     parts = []
     if prog:
         pct = int(100 * prog["done"] / prog["total"]) if prog["total"] else 100
@@ -273,7 +270,7 @@ def progress_html():
     if enr and enr.get("total"):
         parts.append('<div class="card muted">LinkedIn descriptions: %d of %d fetched in the background '
                      '(work mode and score update as they arrive).</div>' % (enr.get("done", 0), enr["total"]))
-    return "".join(parts)
+    return '<div id="jw_progress" data-live style="display:contents">%s</div>' % "".join(parts)
 
 
 def ui_field(name, label, value="", kind="text", help_="", extra="", wide=False):
