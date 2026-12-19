@@ -12,6 +12,7 @@ from jobwatch.domain.workmode import mode_why, unknown_reason
 from jobwatch.env import STATIC_DIR
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, WORK_MODES
 from jobwatch.services.state import STATE
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e, norm
 
 REQ = threading.local()  # current request path (active menu item)
@@ -209,6 +210,12 @@ def search_box(items, group="", placeholder="Search", fields=""):
             'Nothing matches.</p></div>') % (e(items), e(group), e(fields), e(placeholder), e(placeholder))
 
 
+def page_tuning():
+    """The values from tuning.ini the page scripts read."""
+    return 'data-search-delay="%d" data-toast="%d" data-scroll-boost="%s" data-scroll-friction="%s"' % (
+        tuning.delay_ms, tuning.toast_seconds * 1000, tuning.scroll_boost, tuning.scroll_friction)
+
+
 def page(title, body, flash="", refresh=0):
     """refresh: seconds between background updates of the page's [data-live] parts (0: none); see live.js."""
     cur = getattr(REQ, "path", "/")
@@ -228,10 +235,10 @@ def page(title, body, flash="", refresh=0):
 %s
 <title>%s · jobwatch</title>
 <link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5b5bd6">
-<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.0" rel="stylesheet" type="text/css"><link rel="stylesheet" href="%s"></head><body data-poll="%d"><header><div class="bar"><span class="brand">%s jobwatch</span><nav class="tabs">%s</nav>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.0" rel="stylesheet" type="text/css"><link rel="stylesheet" href="%s"></head><body data-poll="%d" %s><header><div class="bar"><span class="brand">%s jobwatch</span><nav class="tabs">%s</nav>
 <div class="right"><span id="jw_running" data-live style="display:contents">%s</span>%s</div></div></header>
 <main>%s%s</main>%s%s%s</body></html>"""
-            % (script("app"), e(title), asset_url("css/app.css"), refresh, ic("work"), nav, running, refresh_menu(),
+            % (script("app"), e(title), asset_url("css/app.css"), refresh, page_tuning(), ic("work"), nav, running, refresh_menu(),
                '<div class="alert alert-info flash">%s</div>' % e(flash) if flash else "", daisify(body), CLEAR_DIALOG, script("live"), script("search") + script("ui")))
 
 

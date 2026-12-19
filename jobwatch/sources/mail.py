@@ -13,6 +13,7 @@ from jobwatch.env import log
 from jobwatch.llm import llm_for
 from jobwatch.services.state import STATE
 from jobwatch.sources.base import JobSource
+from jobwatch.tuning import tuning
 from jobwatch.util.text import html_attr, strip_tags
 from jobwatch.util.timeutil import now_iso, parsedate_iso
 
@@ -122,10 +123,10 @@ def jobs_from_mail(cfg, sender, subject, msg):
     return jobs_from_links(links)
 
 
-MAIL_PER_RUN = 15   # newest first; the rest waits for the next run, so one run stays short
+MAIL_PER_RUN = tuning.mail_per_run   # newest first; the rest waits for the next run, so one run stays short
 
 
-MAIL_WORKERS = 4    # e-mails read by Claude at the same time
+MAIL_WORKERS = tuning.mail_workers   # e-mails read by Claude at the same time
 
 
 class MailAlertSource(JobSource):

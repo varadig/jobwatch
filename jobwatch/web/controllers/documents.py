@@ -7,6 +7,7 @@ import urllib.parse
 from jobwatch import cvgen
 from jobwatch.db import database
 from jobwatch.env import CV_DIR, DATA, DOCS_ROOT, FONT_DIR, OWN_CV_PATH, PHOTO_PATH, PROFILE_PATH
+from jobwatch.tuning import tuning
 from jobwatch.services.documents import (
     MAX_PDF_BYTES, applications, cv_filename, cv_package, cv_paths, docs_package, load_profile, owner_prefix, pdf_from_multipart, pdf_text,
     profile_from_cv_text, save_own_cv
@@ -116,12 +117,12 @@ class DocumentsController(Controller):
 
     def import_pdf(self, req):
         if int(req.headers.get("Content-Length") or 0) > MAX_PDF_BYTES + 4096:
-            return Response.html(profile_page("The file is too large (max. 10 MB)."))
+            return Response.html(profile_page("The file is too large (max. %d MB)." % tuning.max_pdf_mb))
         data = pdf_from_multipart(req.headers.get("Content-Type", ""), req.body())
         if not data:
             return Response.html(profile_page("No PDF file received."))
         if len(data) > MAX_PDF_BYTES:
-            return Response.html(profile_page("The file is too large (max. 10 MB)."))
+            return Response.html(profile_page("The file is too large (max. %d MB)." % tuning.max_pdf_mb))
 
         save_own_cv(data)
 

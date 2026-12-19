@@ -75,7 +75,7 @@ function say(msg) {
   toast.textContent = msg;
   toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(function () { toast.hidden = true; }, 5000);
+  toastTimer = setTimeout(function () { toast.hidden = true; }, +document.body.dataset.toast || 5000);
 }
 document.addEventListener("submit", function (ev) {
   var f = ev.target;

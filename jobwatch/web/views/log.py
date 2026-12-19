@@ -5,11 +5,13 @@ from datetime import datetime
 
 from jobwatch.db import database
 from jobwatch.repositories.events import KINDS, EventRepository
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.web.components import ic, page
 
-PAGE = 150
-DAYS = (("1", "Last 24 hours"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("90", "Everything kept (90 days)"))
+PAGE = tuning.log_page
+DAYS = (("1", "Last 24 hours"), ("7", "Last 7 days"), ("30", "Last 30 days"), 
+        (str(tuning.log_retention_days), "Everything kept (%d days)" % tuning.log_retention_days))
 LEVEL_BADGE = {"warn": "badge-warning", "error": "badge-error"}
 
 
@@ -76,7 +78,7 @@ def log_page(q, flash=""):
                     for k, n in counts.items())
     explain = "".join("<li><b>%s</b>: %s</li>" % (e(k), e(v)) for k, v in KINDS.items())
     body = ('<div class="ui"><div class="ui-head"><h1>Log</h1><p>What jobwatch did, and why: every status change, every refresh, every '
-            'model call, every notification. Kept for 90 days. To find out why a posting you hid came back, search for its title '
+            'model call, every notification. Kept for %d days. To find out why a posting you hid came back, search for its title '
             'and read its <b>status</b>, <b>job_new</b>, <b>restored</b> and <b>possible_repeat</b> lines.</p></div>'
             '<section class="ui-section"><div class="ui-body"><form method="get" action="/log" class="lg-filters">'
             '<select class="select select-sm" name="kind" aria-label="Kind">%s</select>'
@@ -89,7 +91,7 @@ def log_page(q, flash=""):
             '<section class="ui-section"><div style="overflow-x:auto"><table class="table ui-table lg"><thead><tr><th>When</th><th>Kind</th>'
             '<th>What happened</th></tr></thead><tbody>%s</tbody></table></div>%s</section>'
             '<details class="ui-section lg-kinds"><summary>What the kinds mean</summary><ul>%s</ul></details></div>') % (
-        kind_opts, level_opts, days_opts, e(f["text"]),
+        tuning.log_retention_days, kind_opts, level_opts, days_opts, e(f["text"]),
         ('<input type="hidden" name="job" value="%s">' % e(f["job_id"])) if f["job_id"] else "",
         e(link().replace("/log?", "/log/export?") if link() != "/log?" else "/log/export"), ic("download"), chips,
         "".join(event_row(r) for r in rows) or '<tr><td colspan="3" class="ui-empty">No events match.</td></tr>',
@@ -107,6 +109,6 @@ def history_html(jid, ref, limit=40):
     items = "".join('<li><span class="when">%s</span> <span class="badge badge-soft badge-xs %s">%s</span> %s</li>' % (
         e(stamp(r["ts"])), LEVEL_BADGE.get(r["level"], "badge-ghost"), e(r["kind"]), e(r["summary"])) for r in rows)
     return ('<details class="why"><summary>History · %d</summary><ul class="hist">%s</ul>'
-            '<a class="muted" style="font-size:13px" href="/log?job=%s&days=90">Open in the log</a></details>') % (
-        len(rows), items, e(urllib.parse.quote(jid, safe="")))
+            '<a class="muted" style="font-size:13px" href="/log?job=%s&days=%d">Open in the log</a></details>') % (
+        len(rows), items, e(urllib.parse.quote(jid, safe="")), tuning.log_retention_days)
 

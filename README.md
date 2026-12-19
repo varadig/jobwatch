@@ -126,6 +126,9 @@ To change what a profile searches for, edit the Settings page (Job search → Wh
 
 ## Running and settings
 
+Fine-tuning (search delay, list lengths, refresh and scan intervals, limits) is in [`tuning.ini`](tuning.ini); a
+`tuning.ini` in the data folder overrides it for one instance. Restart after a change.
+
 Environment variables (all optional):
 
 | Variable | Default | Meaning |

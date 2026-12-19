@@ -15,6 +15,7 @@ from jobwatch.services.logos import logo_files
 from jobwatch.services.postings import clean_posting_html
 from jobwatch.services.refresh import refresher
 from jobwatch.services.state import STATE
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import bucket_of, days_ago, fmt_dt, parse_dt, rel_day
 from jobwatch.web.components import (
@@ -123,7 +124,7 @@ def jobs_page(q):
     else:
         rows.sort(key=lambda r: (r["_posted"], r["score"]), reverse=True)
     total = len(rows)
-    rows = rows[:300]
+    rows = rows[:tuning.jobs_shown]
 
     opts = lambda cur, items: "".join('<option value="%s"%s>%s</option>' % (
         e(v), " selected" if v == cur else "", e(l)) for v, l in items)
@@ -148,16 +149,16 @@ def jobs_page(q):
             "SELECT posted, first_seen, status FROM jobs WHERE score>=? AND dup_of IS NULL AND status IN ('new','seen','saved')"
             + ((" AND COALESCE(work_mode,'unknown') IN (%s)" % ",".join("?" * len(wf_sql))) if wf_sql else ""),
             [mn] + (wf_sql or []))]
-    fresh = sum(1 for r in act_rows if parse_dt(r["posted"]) and days_ago(parse_dt(r["posted"])) <= 2)
+    fresh = sum(1 for r in act_rows if parse_dt(r["posted"]) and days_ago(parse_dt(r["posted"])) <= tuning.fresh_days)
     today = sum(1 for r in act_rows if parse_dt(r["first_seen"]) and days_ago(parse_dt(r["first_seen"])) == 0)
     stats = """<div class="stats">
-<a class="stat" href="%s"><b>%d</b><span>{fiber_new} fresh (≤2 days old)</span></a>
+<a class="stat" href="%s"><b>%d</b><span>{fiber_new} fresh (≤{fresh} days old)</span></a>
 <a class="stat" href="%s"><b>%d</b><span>{move_to_inbox} collected today</span></a>
 <a class="stat" href="%s"><b>%d</b><span>{circle} new, not viewed yet</span></a>
 <a class="stat" href="%s"><b>%d</b><span>{star} saved</span></a>
 <a class="stat" href="%s"><b>%d</b><span>{check_circle} applied</span></a></div>""".format(
         fiber_new=ic("fiber_new"), move_to_inbox=ic("move_to_inbox"), circle=ic("circle", True), star=ic("star"),
-        check_circle=ic("check_circle")) % (
+        check_circle=ic("check_circle"), fresh=tuning.fresh_days) % (
         e(link(age="3", sort="posted", status="active")), fresh, e(link(age="1", sort="seen", status="active")), today,
         e(link(status="new")), counts.get("new", 0), e(link(status="saved")), counts.get("saved", 0),
         e(link(status="applied")), counts.get("applied", 0))
@@ -210,7 +211,7 @@ def jobs_page(q):
         ic("tune"), " · ".join(picked_labels), ic("expand_more"), st_chips, wm_chips, src_chips, sort_chips, age_chips, more_open, hidden_inputs, e(text), mn)
     head = """<div class="listhead"><span><b>%d</b> posting%s · age refers to <b>%s</b> · notifications from %d pts</span>
 <form method="post" action="/mark-all-seen"><button class="btn btn-sm btn-ghost">Mark all new as seen</button></form></div>""" % (
-        total, " (first 300 shown)" if total > 300 else "", "collected" if sort == "seen" else "posted",
+        total, " (first %d shown)" % tuning.jobs_shown if total > tuning.jobs_shown else "", "collected" if sort == "seen" else "posted",
         cfg["notify_min_score"])
 
     with database.connect() as con:
@@ -233,8 +234,8 @@ def jobs_page(q):
         if r["_closed"]:
             chips.append('<span class="chip closed">%s probably closed</span>' % ic("event_busy"))
         if r["_posted_known"]:
-            cls_age = "age-new" if r["_pdays"] <= 2 else ("age-old" if r["_pdays"] > 30 else "")
-            fresh_ = r["_pdays"] <= 2
+            cls_age = "age-new" if r["_pdays"] <= tuning.fresh_days else ("age-old" if r["_pdays"] > tuning.old_days else "")
+            fresh_ = r["_pdays"] <= tuning.fresh_days
             chips.append('<span class="chip %s" title="Posted: %s">%s %s</span>' % (
                 cls_age, e(r["_posted"].astimezone().strftime("%Y-%m-%d")), ic("fiber_new" if fresh_ else "calendar_today"),
                 e(rel_day(r["_pdays"]) if fresh_ else "posted " + rel_day(r["_pdays"]))))
@@ -257,7 +258,7 @@ def jobs_page(q):
 <div class="co"><b>%s</b> <span class="src">· %s</span></div></div></div><div class="chips">%s</div>
 %s</div>
 <form class="acts" method="post" action="/job/%s">%s<div class="icons">%s</div></form></article>""" % (
-            e(r["status"]), " stale" if (r["_closed"] or r["_pdays"] > 30) else "", qid, cls, sc,
+            e(r["status"]), " stale" if (r["_closed"] or r["_pdays"] > tuning.old_days) else "", qid, cls, sc,
             logo_html(r["company"], logos), qid, e(r["title"]), qid, ic("open_in_new"), e(r["company"] or "?"),
             e(SOURCES_INFO.get(r["source"], (r["source"],))[0]),
             "".join(chips), why_chips(r["matched"]), qid, cv_btn, icon_btns))
@@ -275,7 +276,7 @@ def jobs_page(q):
     return page("Jobs", '<div class="ui">%s%s%s%s%s<div id="job_list" style="display:contents">%s</div></div>' % (
                     top, progress_html(), stats, find + filt, head, "".join(cards))
                 + FILTERS_JS + JD_PREVIEW_JS + JOB_MODAL,
-                q.get("msg", ""), refresh=3 if busy else 30)
+                q.get("msg", ""), refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds)
 
 
 def job_detail_html(jid, back="/", modal=False):

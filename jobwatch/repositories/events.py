@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from jobwatch.env import log
+from jobwatch.tuning import tuning
 from jobwatch.util.timeutil import now_iso
 
 # kind -> what it means (the Log page shows these)
@@ -27,7 +28,7 @@ KINDS = {
     "post": "A form was sent to the server (what was changed from the pages)",
     "error": "Something failed",
 }
-RETENTION_DAYS = 90
+RETENTION_DAYS = tuning.log_retention_days
 
 
 class EventRepository:

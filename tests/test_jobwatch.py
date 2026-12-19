@@ -1,4 +1,5 @@
 """Tests for jobwatch. Run from the repo root:  python3 -m unittest discover -s tests -v"""
+import configparser
 import contextlib
 import importlib
 import io
@@ -20,7 +21,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 # app.py reads its data folder when it is imported, so point it at a throwaway one.
 os.environ.setdefault("JOBWATCH_DATA", tempfile.mkdtemp(prefix="jobwatch-test-"))
-from jobwatch import config, cvgen, env, llm, models, search
+from jobwatch import config, cvgen, env, llm, models, search, tuning
 from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.domain import identity, scoring, workmode
@@ -365,6 +366,27 @@ English, Hungarian
         msg = cvgen.outreach_template(prof, {"name": "Anna Kovacs"}, job, "linkedin_note", "en")
         self.assertIn("Anna", msg["message"])
         self.assertLessEqual(len(msg["message"]), 300)
+
+
+class TuningFile(unittest.TestCase):
+    def test_later_file_wins_and_bad_values_fall_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = os.path.join(tmp, "a.ini"), os.path.join(tmp, "b.ini")
+            with open(first, "w", encoding="utf-8") as fh:
+                fh.write("[search]\ndelay_ms = 500  ; note\n[lists]\njobs_shown = 50\nlog_page = many\n")
+            with open(second, "w", encoding="utf-8") as fh:
+                fh.write("[search]\ndelay_ms = 1200\n[interface]\nscroll_friction = 1\n")
+            got = tuning.Tuning((first, second, os.path.join(tmp, "missing.ini")))
+        self.assertEqual((got.delay_ms, got.jobs_shown, got.log_page, got.scroll_friction), (1200, 50, 150, 0.88))
+
+    def test_shipped_file_names_every_setting(self):
+        ini = configparser.ConfigParser(inline_comment_prefixes=("#", ";"))
+        ini.read(os.path.join(ROOT, "tuning.ini"), encoding="utf-8")
+        shipped = {(section, key) for section in ini.sections() for key in ini[section]}
+        self.assertEqual(shipped, {(section, name) for name, (section, _, _) in tuning.SETTINGS.items()})
+
+    def test_page_scripts_get_the_values(self):
+        self.assertIn('data-search-delay="800"', components.page("t", ""))
 
 
 class LinkedInEnrichment(unittest.TestCase):
@@ -1731,7 +1753,7 @@ class OptionalBoards(unittest.TestCase):
 class LiveUpdates(unittest.TestCase):
     def test_pages_poll_in_the_background_instead_of_reloading(self):
         h = components.page("X", "", refresh=3)
-        self.assertIn('<body data-poll="3">', h)
+        self.assertIn('<body data-poll="3" ', h)
         self.assertIn("js/live.js", h)
         self.assertNotIn("location.reload", h)
         self.assertIn('id="jw_running" data-live', h)

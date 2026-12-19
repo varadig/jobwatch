@@ -13,6 +13,7 @@ from jobwatch.services.interviews.core import calendar_token, fmt_iv_when, inter
 from jobwatch.services.interviews.ics import google_calendar_link
 from jobwatch.services.interviews.mailboxes import APP_PASSWORD_HELP, interview_mailboxes, mailbox_state
 from jobwatch.services.logos import logo_files
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt
 from jobwatch.web.components import ic, logo_html, md_html, page, script, search_box, ui_field, ui_sec
@@ -154,9 +155,9 @@ def interviews_page(q, flash=""):
         + '<div><label>From the mailbox</label><label class="ui-toggle" style="font-weight:400"><input type="checkbox" '
           'class="toggle toggle-sm toggle-primary" name="iv_from_mail"%s> Find interviews in my e-mails</label><span class="help">%s'
           '</span></div>' % (chk(ivc["from_mail"]),
-                             ("Every 30 minutes the e-mails of the last %d days in your mailboxes (below) whose subject looks like an interview are read "
+                             ("Every %d minutes the e-mails of the last %d days in your mailboxes (below) whose subject looks like an interview are read "
                               "(calendar invitations directly%s). Nothing is marked as read." % (
-                                  int(ivc["mail_days"] or 14), ", the others by the AI model" if ai else "; set an AI key (Settings → AI) to "
+                                  tuning.interview_scan_minutes, int(ivc["mail_days"] or 14), ", the others by the AI model" if ai else "; set an AI key (Settings → AI) to "
                                   "read the others too")) if mailbox else
                              'Needs a mailbox: add one below.')
         + '<div><label>Research</label><label class="ui-toggle" style="font-weight:400"><input type="checkbox" '

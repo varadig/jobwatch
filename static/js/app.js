@@ -18,6 +18,11 @@
 (function () {  // mouse wheel: a notch carries further and glides to a stop (momentum with friction)
   if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   var v = 0, raf = 0, BOOST = 0.3, FRICTION = 0.88;   // one notch (100 px) travels about 100 * BOOST / (1 - FRICTION) = 250 px
+  function tune() {   // the body does not exist yet when this script runs
+    var d = document.body.dataset;
+    if (d.scrollBoost) BOOST = +d.scrollBoost;
+    if (d.scrollFriction) FRICTION = +d.scrollFriction;
+  }
   function ownScroller(el) {   // inside something that scrolls by itself: leave it to the browser
     for (; el && el.nodeType === 1 && el !== document.body && el !== document.documentElement; el = el.parentElement) {
       if (el.matches("textarea, select, dialog")) return true;
@@ -34,7 +39,8 @@
     raf = requestAnimationFrame(step);
   }
   addEventListener("wheel", function (ev) {
-    if (ev.ctrlKey || ev.shiftKey || ev.defaultPrevented || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
+    tune();
+    if (!BOOST || ev.ctrlKey || ev.shiftKey || ev.defaultPrevented || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
     var d = ev.deltaY * (ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? innerHeight : 1);
     if (ev.deltaMode === 0 && Math.abs(d) < 50) return;   // a touchpad: small steps, it has its own momentum
     if (document.querySelector("dialog[open]") || ownScroller(ev.target)) return;

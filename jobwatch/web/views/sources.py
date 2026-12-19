@@ -5,6 +5,7 @@ from jobwatch.db import database
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, UNSUPPORTED
 from jobwatch.services.state import STATE
 from jobwatch.sources.custom import CUSTOM_TYPES
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt
 from jobwatch.web.components import ic, page, progress_html, search_box
@@ -64,7 +65,7 @@ Sources are turned on and off in <a href="/settings#search">Settings → Job sea
         search_box(".ui-table tbody tr", "section.ui-section", "Search: source name"), progress_html(), cfg["interval_minutes"], "".join(rows),
         "A refresh is running…" if busy else "Only the sources that are turned on can be selected.",
         " disabled" if busy else "", " disabled" if busy else "", uns)
-    return page("Sources", body, flash, refresh=3 if busy else 30)
+    return page("Sources", body, flash, refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds)
 
 
 def custom_source_fields(i, src):

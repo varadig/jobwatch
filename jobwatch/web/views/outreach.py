@@ -6,6 +6,7 @@ from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.llm import llm_for
 from jobwatch.services.outreach import ROLE_UNREAD, outreach_role_label
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e, safe_url
 from jobwatch.util.timeutil import fmt_dt
 from jobwatch.web.components import ic, page, script, search_box
@@ -29,9 +30,9 @@ def outreach_page(q, flash=""):
         cfg = config_store.load()
     with database.connect() as con:
         jobs = con.execute("SELECT id, title, company FROM jobs WHERE status != 'hidden' AND score >= ? "
-                           "ORDER BY first_seen DESC LIMIT 100", (cfg["min_score"],)).fetchall()
+                           "ORDER BY first_seen DESC LIMIT ?", (cfg["min_score"], tuning.outreach_postings)).fetchall()
         rows = con.execute("SELECT o.*, j.title AS job_title, j.company AS job_company FROM outreach o "
-                           "LEFT JOIN jobs j ON j.id = o.job_id ORDER BY o.id DESC LIMIT 200").fetchall()
+                           "LEFT JOIN jobs j ON j.id = o.job_id ORDER BY o.id DESC LIMIT ?", (tuning.outreach_messages,)).fetchall()
         picked = q.get("job", "")
         if picked and not any(j["id"] == picked for j in jobs):
             extra = con.execute("SELECT id, title, company FROM jobs WHERE id=?", (picked,)).fetchone()

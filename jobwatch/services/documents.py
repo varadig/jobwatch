@@ -17,6 +17,7 @@ from jobwatch.domain.scoring import score_job
 from jobwatch.domain.workmode import classify_mode_ex
 from jobwatch.env import DOCS_ROOT, FONT_DIR, OWN_CV_PATH, PHOTO_PATH, PROFILE_PATH, SMB_BASE, SMB_PREFIX, log
 from jobwatch.llm import llm_for
+from jobwatch.tuning import tuning
 from jobwatch.repositories.jobs import JobRepository
 from jobwatch.util.text import safe_name
 from jobwatch.util.timeutil import now_iso
@@ -74,7 +75,7 @@ def restore_cv_jobs(con=None):
             con.close()
 
 
-MAX_PDF_BYTES = 10 * 1024 * 1024
+MAX_PDF_BYTES = tuning.max_pdf_mb * 1024 * 1024
 
 
 def pdf_from_multipart(content_type, body):
