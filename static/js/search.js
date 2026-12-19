@@ -1,3 +1,26 @@
+// The server-side searches (Jobs, Log) run by themselves 2 s after the last keystroke.
+(function () {
+var KEY = "jw_search_focus", timer = 0;
+document.querySelectorAll('main form[method="get"] input[type="search"][name="q"]').forEach(function (box) {
+  var sent = box.value;
+  try {
+    if (sessionStorage.getItem(KEY) === location.pathname) {   // back from our own reload: keep typing where you were
+      sessionStorage.removeItem(KEY);
+      box.focus({preventScroll: true});
+      box.setSelectionRange(box.value.length, box.value.length);
+    }
+  } catch (x) {}
+  box.addEventListener("input", function () {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      if (box.value === sent) return;
+      try { sessionStorage.setItem(KEY, location.pathname); } catch (x) {}
+      box.form.requestSubmit();
+    }, 2000);
+  });
+  box.form.addEventListener("submit", function () { clearTimeout(timer); });
+});
+})();
 // Quick search on a page: <input data-search="items" data-group="their sections" data-fields="parts of an item">.
 (function () {
 var box = document.querySelector("input[data-search]");
