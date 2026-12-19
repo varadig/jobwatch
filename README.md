@@ -44,6 +44,34 @@ It is built on the Python standard library. CV PDFs need `reportlab`.
   Claude-written tailoring. Only the facts in your profile are used.
 - **Tracking:** mark postings as saved, applied or hidden, and see what is new since your last visit.
 
+## Without an AI key
+
+Every AI key is optional.
+
+**Not available without one**
+
+| Feature | What happens instead |
+| --- | --- |
+| Company research for an interview | Nothing; the button is hidden. It needs Claude (API key or subscription), DeepSeek cannot search the web. |
+| CV, resume and cover letter tailored to the posting | The documents are built from your profile as it is, with a short template letter. |
+| Personalised recruiter message | A template message to edit by hand. |
+
+**Limited**
+
+| Feature | Limit |
+| --- | --- |
+| CV upload | The text is read by simple rules, so check every field before saving. |
+| Work mode (remote / hybrid / on-site) | Postings the rules cannot settle stay "unknown". |
+| Job alert e-mails | Only the links that look like postings are taken, so company and location are less accurate. |
+| Finding interviews in e-mails | Only e-mails with a calendar invitation that looks like an interview. |
+
+**Fully working:** collecting postings, scoring, filtering and search, notifications (ntfy, e-mail), interviews added by
+hand and their reminders, editing, downloading and sending documents.
+
+**Known gaps in the templates:** the cover letter is always English; the recruiter template is Hungarian or English only
+("Automatic" means English); for "ask a mutual connection to introduce you" it wrongly addresses the recruiter instead of
+the connection; your note for the message is ignored.
+
 ## Easy start (no terminal needed)
 
 1. Install **Python 3.10 or newer** from [python.org/downloads](https://www.python.org/downloads/).
@@ -88,9 +116,10 @@ Templates live in `templates/`:
 | `nodejs-developer` | Node.js / TypeScript backend and full-stack roles |
 
 **Creating the CV profile from your existing CV:** on the CV-profil page, upload a PDF or paste the text.
-Claude turns it into the profile structure and shows the result in the editor. Check it, fix what is wrong,
-then press Save. Your full CV text, contact details included, is sent to the Anthropic API for this step.
-A scanned PDF with no text layer cannot be read; paste the text instead. The API key is set in Settings.
+It is turned into the profile structure and shown in the editor. Check it, fix what is wrong, then press Save.
+With an AI key the model reads it (your full CV text, contact details included, is sent to that provider); without one
+simple rules do. A scanned PDF with no text layer cannot be read; paste the text instead. An uploaded PDF is also kept,
+so it can be e-mailed as it is.
 
 To change what a profile searches for, edit the Settings page (Job search → What to search for: one list for every source; Scoring: ordered chips, the order is the score; Presets: save searches, edit them, combine them), or the `search_terms`,
 `search_locations`, `search_filter`, `scoring` and `presets` in its `config.json`. The templates in the table above are also offered as presets. Under Presets the active presets are shown as chips and searched together: click a name to edit that preset (its settings fill Job search and Scoring), ⊙ keeps only that one, × stops searching with it, “Add preset…” adds a saved preset or a template (editing a template saves your own copy). Each posting is scored by every active preset on its own and the best score counts. “Must contain” (Scoring) lists keywords of which at least one has to be in the title or description, otherwise the posting is hidden.
@@ -108,8 +137,8 @@ Environment variables (all optional):
 | `ANTHROPIC_API_KEY` | empty | the Claude API key, if not set in Settings |
 | `JOBWATCH_PASSWORD` | empty | if set, every page needs HTTP Basic auth with this password |
 
-The first CV generation needs an AI model: a DeepSeek or Anthropic API key, or a Claude subscription. Without one
-the rest of the app works.
+Tailoring documents to a posting needs an AI model: a DeepSeek or Anthropic API key, or a Claude subscription
+(see [Without an AI key](#without-an-ai-key)).
 
 **Claude subscription instead of an API key:** install Claude Code on the machine that runs jobwatch, log in with
 `claude auth login`, then set Settings → AI → “Claude is paid by: Subscription” and “Answers first: Claude”. On a
