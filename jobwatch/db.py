@@ -26,6 +26,18 @@ class Database:
         return con
 
 
+    def check(self):
+        """Raises sqlite3.DatabaseError if the database file is damaged."""
+        if not os.path.exists(self.path):
+            return
+        con = sqlite3.connect(self.path, timeout=60)
+        try:
+            result = con.execute("PRAGMA quick_check(1)").fetchone()[0]
+        finally:
+            con.close()
+        if result != "ok":
+            raise sqlite3.DatabaseError("database disk image is malformed: %s" % result)
+
     def init(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         con = sqlite3.connect(self.path, timeout=60)

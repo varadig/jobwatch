@@ -24,6 +24,7 @@ SETTINGS = {
     "work_mode_ai_per_run": ("background", 40, 0),
     "interview_scan_minutes": ("background", 30, 1),
     "log_retention_days": ("background", 90, 1),
+    "backup_keep": ("background", 7, 1),
     "max_pdf_mb": ("limits", 10, 1),
     "max_cv_chars": ("limits", 60000, 1000),
 }

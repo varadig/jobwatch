@@ -149,6 +149,15 @@ server without a browser, create a token with `claude setup-token` and set it as
 service. If the program is not on the service's `PATH`, name it in `JOBWATCH_CLAUDE_BIN`. It is for your own use
 only, so the hosted multi-user mode does not offer it.
 
+## Database backups
+
+jobwatch copies its database to `<data>/backups/jobs-YYYY-MM-DD.db` once a day and keeps the last 7
+(`backup_keep` in `tuning.ini`). The copies are on the same disk: they help against a damaged database, not
+against a lost disk.
+
+If the database is damaged, jobwatch sends an ntfy alert and shows an error page instead of restarting over and over.
+To restore: stop jobwatch, move `jobs.db`, `jobs.db-wal` and `jobs.db-shm` away, copy a backup to `jobs.db`, start it.
+
 ## Hosting a demo instance (Docker, Fly.io)
 
 The image runs one profile. Data lives in `/data` (a volume). The first start seeds an empty volume with
