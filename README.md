@@ -5,8 +5,13 @@ keywords, sends a push or e-mail when a strong match appears, and can generate a
 tailored to a posting with the Claude API. The web interface is in English and uses daisyUI.
 
 <p align="center">
-  <img src="docs/tour.gif" width="100%" alt="Jobwatch demo showing how to open a scored posting, save it and check upcoming interviews">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/tour-dark.gif">
+    <img src="docs/tour.gif" width="100%" alt="Jobwatch demo showing how to open a scored posting, save it and check upcoming interviews">
+  </picture>
 </p>
+
+[Light demo](docs/tour.gif) · [Dark demo](docs/tour-dark.gif)
 
 | Ranked jobs | Posting details | Upcoming interviews |
 | :---: | :---: | :---: |
