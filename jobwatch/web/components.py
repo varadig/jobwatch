@@ -10,6 +10,7 @@ from jobwatch.domain.workmode import mode_why, unknown_reason
 from jobwatch.env import STATIC_DIR
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, WORK_MODES
 from jobwatch.services.state import STATE
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e, norm
 
 REQ = threading.local()  # current request path (active menu item)
@@ -203,6 +204,12 @@ def rail_html():
             '<button type="button" data-theme-set="dark">☾ Sötét</button></div></div></header>') % (groups, ACCOUNT_SLOT)
 
 
+def page_tuning():
+    """The values from tuning.ini the page scripts read."""
+    return 'data-search-delay="%d" data-toast="%d" data-scroll-boost="%s" data-scroll-friction="%s"' % (
+        tuning.delay_ms, tuning.toast_seconds * 1000, tuning.scroll_boost, tuning.scroll_friction)
+
+
 def page(title, body, flash="", refresh=0, heading=None, lead="", actions="", menu=None):
     """refresh: seconds between background updates of the page's [data-live] parts (0: none); see live.js.
     heading: the visible page title (None: title; "": the body brings its own). menu: the header menu (None: refresh)."""
@@ -215,9 +222,9 @@ def page(title, body, flash="", refresh=0, heading=None, lead="", actions="", me
 %s
 <title>%s · jobwatch</title>
 <link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#17352f">
-<link href="%s" rel="stylesheet"><link rel="stylesheet" href="%s">%s</head><body data-poll="%d"><a class="skip" href="#main">Ugrás a tartalomra</a>
+<link href="%s" rel="stylesheet"><link rel="stylesheet" href="%s">%s</head><body data-poll="%d" %s><a class="skip" href="#main">Ugrás a tartalomra</a>
 <div class="app">%s<main id="main">%s%s%s</main></div>%s%s%s</body></html>"""
-            % (THEME_INIT, e(title), asset_url("css/daisyui.css"), asset_url("css/app.css"), script("app"), refresh, rail_html(), head,
+            % (THEME_INIT, e(title), asset_url("css/daisyui.css"), asset_url("css/app.css"), script("app"), refresh, page_tuning(), rail_html(), head,
                '<div class="flash" role="status">%s</div>' % e(flash) if flash else "", body, COMMON_DIALOGS, script("live"), script("search")))
 
 

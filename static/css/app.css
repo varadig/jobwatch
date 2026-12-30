@@ -193,6 +193,7 @@ article.job.on{background:var(--wash);box-shadow:inset 4px 0 var(--accent)}
 .jt{display:block;font-weight:650;line-height:21px;color:var(--ink);text-decoration:none;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .job .sub{color:var(--sub);font-size:13px;line-height:19px;overflow-wrap:anywhere}
 .job .sub .co{display:inline}
+article.job.stale .jt{color:var(--sub)}
 .pts{flex:none;font-weight:700;font-size:13px;padding:5px 9px;border-radius:7px;background:var(--wash);color:var(--accent);white-space:nowrap}
 .pts.low{background:var(--soft);color:var(--sub)}
 .job-detail{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain}

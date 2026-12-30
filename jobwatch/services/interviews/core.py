@@ -13,6 +13,7 @@ from jobwatch.repositories.interviews import InterviewRepository
 from jobwatch.services.activity import record
 from jobwatch.services.documents import load_profile
 from jobwatch.services.notify import notifier
+from jobwatch.tuning import tuning
 from jobwatch.util.timeutil import now_iso, to_local
 
 # An interview: added by hand (optionally from a posting) or found in the mailbox (a calendar invitation, a booking
@@ -21,7 +22,7 @@ from jobwatch.util.timeutil import now_iso, to_local
 INTERVIEW_DEFAULTS = {"morning": "08:00", "before_min": 60, "from_mail": True, "mail_days": 14, "research": False, "cal_token": ""}
 
 
-IV_SCAN_EVERY = 30 * 60           # seconds between e-mail scans
+IV_SCAN_EVERY = tuning.interview_scan_minutes * 60   # seconds between e-mail scans
 
 
 def interview_cfg(cfg):

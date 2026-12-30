@@ -5,11 +5,12 @@ from datetime import datetime
 
 from jobwatch.db import database
 from jobwatch.repositories.events import KINDS, EventRepository
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.web.components import ic, page
 
-PAGE = 150
-DAYS = (("1", "24 óra"), ("7", "7 nap"), ("30", "30 nap"), ("90", "Minden megőrzött (90 nap)"))
+PAGE = tuning.log_page
+DAYS = (("1", "24 óra"), ("7", "7 nap"), ("30", "30 nap"), (str(tuning.log_retention_days), "Minden megőrzött (%d nap)" % tuning.log_retention_days))
 LEVEL_TAG = {"warn": ("Figyelmeztetés", " warn"), "error": ("Hiba", " bad")}
 KIND_HU = {
     "status": ("Státusz", "Te (vagy egy művelet) módosítottad egy hirdetés állapotát: rejtett, mentett, jelentkezett, megnézett, új"),
@@ -74,7 +75,7 @@ def event_row(ev):
     job = ('<a class="btn" href="/job/%s">%s Hirdetés</a> ' % (e(urllib.parse.quote(ev["job_id"], safe="")), ic("open_in_new"))) \
         if ev.get("job_id") and ":" in ev["job_id"] else ""
     if ev.get("job_id"):
-        job += '<a class="btn" href="/log?job=%s&amp;days=90">Csak ez az állás</a>' % e(urllib.parse.quote(ev["job_id"], safe=""))
+        job += '<a class="btn" href="/log?job=%s&amp;days=%d">Csak ez az állás</a>' % (e(urllib.parse.quote(ev["job_id"], safe="")), tuning.log_retention_days)
     det = detail_html(ev)
     line = ('<span class="log-when">%s</span><span class="tag plain">%s</span>%s<span class="log-what">%s</span>') % (
         e(stamp(ev["ts"])), e(kind_label(ev["kind"])), '<span class="tag%s">%s</span>' % (cls, label) if label else "", e(ev["summary"]))
@@ -119,7 +120,7 @@ def log_page(q, flash=""):
         ('<div class="pager"><a class="btn" href="%s">Korábbi események</a></div>' % e(link(before=rows[-1]["id"]))) if more else "",
         explain)
     return page("Napló", body, flash, lead="Mit csinált a jobwatch és miért: minden állapotváltás, frissítés, AI-hívás és értesítés. "
-                                          "90 napig őrizzük meg.")
+                                          "%d napig őrizzük meg." % tuning.log_retention_days)
 
 
 def history_html(jid, ref, limit=40):
@@ -131,5 +132,5 @@ def history_html(jid, ref, limit=40):
     items = "".join('<li><span class="when">%s</span> <span class="tag%s">%s</span> %s</li>' % (
         e(stamp(r["ts"])), LEVEL_TAG.get(r["level"], ("", " plain"))[1], e(kind_label(r["kind"])), e(r["summary"])) for r in rows)
     return ('<details class="fold"><summary>Előzmények · %d</summary><ul class="hist">%s</ul>'
-            '<a class="btn btn-link" href="/log?job=%s&amp;days=90">Megnyitás a naplóban</a></details>') % (
-        len(rows), items, e(urllib.parse.quote(jid, safe="")))
+            '<a class="btn btn-link" href="/log?job=%s&amp;days=%d">Megnyitás a naplóban</a></details>') % (
+        len(rows), items, e(urllib.parse.quote(jid, safe="")), tuning.log_retention_days)

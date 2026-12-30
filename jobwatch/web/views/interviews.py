@@ -11,6 +11,7 @@ from jobwatch.services.interviews.core import calendar_token, fmt_iv_when, inter
 from jobwatch.services.interviews.ics import google_calendar_link
 from jobwatch.services.interviews.mailboxes import APP_PASSWORD_HELP, interview_mailboxes, mailbox_state
 from jobwatch.services.logos import logo_files
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt
 from jobwatch.web.components import ic, logo_html, md_html, page, script, ui_field, ui_sec
@@ -138,8 +139,8 @@ def interviews_page(q, flash=""):
         ' data-id="%d"' % first["id"] if first else "", pane)
 
     chk = lambda b: " checked" if b else ""
-    mail_help = (("30 percenként átnézzük a postafiókok utolsó %d napjának interjúra utaló tárgyú leveleit (a naptármeghívókat közvetlenül%s). "
-                  "Semmit nem jelölünk olvasottnak." % (int(ivc["mail_days"] or 14),
+    mail_help = (("%d percenként átnézzük a postafiókok utolsó %d napjának interjúra utaló tárgyú leveleit (a naptármeghívókat közvetlenül%s). "
+                  "Semmit nem jelölünk olvasottnak." % (tuning.interview_scan_minutes, int(ivc["mail_days"] or 14),
                                                         ", a többit az AI-modell" if ai else "; a többihez AI-kulcs kell (Beállítások → AI-modellek)"))
                  if mailbox else "Postafiók kell hozzá: vedd fel lent.")
     research_help = ("A Claude keresi a céget, a friss híreket, az interjúztatók szakmai hátterét és a várható kérdéseket (%s). "

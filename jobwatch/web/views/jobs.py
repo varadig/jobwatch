@@ -13,6 +13,7 @@ from jobwatch.services.logos import logo_files
 from jobwatch.services.postings import clean_posting_html
 from jobwatch.services.refresh import refresher
 from jobwatch.services.state import STATE
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import bucket_of, days_ago, fmt_dt, parse_dt, rel_day
 from jobwatch.web.components import ic, logo_html, mode_picker, mode_quick, page, progress_html, refresh_menu, script
@@ -21,7 +22,7 @@ from jobwatch.web.views.log import history_html
 
 _HIT_POINTS = re.compile(r"\(([+-]?\d+)\)$")
 
-PAGE_SIZE = 300
+PAGE_SIZE = tuning.jobs_shown
 ACTIVE = ("new", "seen", "saved")
 STATES = (("active", "Aktív"), ("new", "Új"), ("saved", "Mentett"), ("applied", "Jelentkeztem"), ("hidden", "Rejtett"),
           ("all", "Összes"))
@@ -78,9 +79,9 @@ def job_row(r, cfg, logos, has_cv):
     if r["id"] in has_cv:
         state.append("van dokumentum")
     closed = ' <span class="tag bad">%s valószínűleg lezárt</span>' % ic("event_busy") if r["_closed"] else ""
-    return ('<article class="job st-%s" data-href="/job/%s">%s<div class="grow"><a class="jt" href="/job/%s">%s</a>'
+    return ('<article class="job st-%s%s" data-href="/job/%s">%s<div class="grow"><a class="jt" href="/job/%s">%s</a>'
             '<div class="sub">%s</div><div class="sub">%s%s</div></div>%s</article>') % (
-        e(r["status"]), qid, logo_html(r["company"], logos), qid, e(r["title"]), " · ".join(where), " · ".join(state), closed,
+        e(r["status"]), " stale" if r["_closed"] or r["_pdays"] > tuning.old_days else "", qid, logo_html(r["company"], logos), qid, e(r["title"]), " · ".join(where), " · ".join(state), closed,
         pts_html(r["score"], cfg["notify_min_score"]))
 
 
@@ -196,11 +197,12 @@ def jobs_page(q):
             '<fieldset><legend><b>Források</b></legend><div class="checks">%s</div></fieldset>'
             '<div class="field"><label for="age">Időszak</label><select class="select" id="age" name="age">%s</select>'
             '<span class="help">A napok száma a közzétételtől számít; ha a forrás nem adja meg, a begyűjtés napjától.</span></div>'
-            '<div class="bar"><a class="btn" href="%s">Ma begyűjtött</a><a class="btn" href="%s">Frissen közzétett (≤ 2 nap)</a></div>'
+            '<div class="bar"><a class="btn" href="%s">Ma begyűjtött</a><a class="btn" href="%s">Frissen közzétett (≤ %d nap)</a></div>'
             '<div class="field"><label for="min">Minimum pont</label><input class="input" type="number" id="min" name="min" value="%d"></div>'
             '<button class="btn btn-primary">Szűrők alkalmazása</button></div></details>') % (
         ic("tune"), src_boxes or '<span class="muted">Még nincs forrásadat.</span>', opts(age, AGES),
-        e(link(age="0", sort="seen", status="active")), e(link(age="2", sort="posted", status="active")), mn)
+        e(link(age="0", sort="seen", status="active")), e(link(age=str(tuning.fresh_days), sort="posted", status="active")),
+        tuning.fresh_days, mn)
     toolbar = ('<form method="get" action="/" class="toolbar" id="jw_filter">%s'
                '<input class="input" type="search" name="q" value="%s" placeholder="Pozíció, cég vagy helyszín" aria-label="Keresés">'
                '<select class="select" name="work" aria-label="Munkarend" data-autosubmit>%s</select>'
@@ -260,7 +262,7 @@ def jobs_page(q):
             '<article class="panel job-detail" id="job_detail" aria-live="off" hidden></article></div>'
             '<div id="jw_live" class="sr-only" aria-live="polite"></div>%s%s') % (
         progress_html(), states, toolbar, count, "".join(cards), pager, script("posting-preview"), script("jobs"))
-    return page("Állások", body, q.get("msg", ""), refresh=3 if busy else 30, menu=refresh_menu(actions, "Műveletek"))
+    return page("Állások", body, q.get("msg", ""), refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds, menu=refresh_menu(actions, "Műveletek"))
 
 
 def job_detail_html(jid, back="/", modal=False, mark=True):

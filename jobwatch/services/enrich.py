@@ -12,6 +12,7 @@ from jobwatch.domain.workmode import FLEXA_MODE, FOURDAY_MODE, classify_mode_ex
 from jobwatch.env import log
 from jobwatch.llm import llm_for
 from jobwatch.net import http
+from jobwatch.tuning import tuning
 from jobwatch.services.state import ENRICH_LOCK, MODE_LOCK, STATE
 from jobwatch.sources.linkedin import enrich_linkedin
 from jobwatch.util.timeutil import now_iso
@@ -55,7 +56,7 @@ def enrich_pending_linkedin(cfg, limit=60):
     threading.Thread(target=enrich_work_modes, args=(cfg,), daemon=True).start()  # descriptions arrived: settle the rest
 
 
-MODE_CLAUDE_PER_RUN = 40
+MODE_CLAUDE_PER_RUN = tuning.work_mode_ai_per_run
 
 
 def mode_from_page(source, url):

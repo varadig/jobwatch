@@ -3,6 +3,7 @@ HTTP server. Run it with main()."""
 import base64
 import os
 import secrets
+import sqlite3
 import threading
 import traceback
 import urllib.parse
@@ -14,6 +15,7 @@ from jobwatch.db import database
 from jobwatch.env import HOST, PORT, add_log_file, log
 from jobwatch.repositories.events import EventRepository
 from jobwatch.services.activity import model_call, record
+from jobwatch.services.backup import alert_damaged, backup_dir, backup_loop, backups
 from jobwatch.services.documents import backfill_docs, restore_cv_jobs
 from jobwatch.services.interviews.loop import interview_loop
 from jobwatch.services.refresh import scheduler
@@ -96,10 +98,56 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(resp.body)
 
 
+def damaged_page(error):
+    copies = "".join("<li><code>%s</code></li>" % e(os.path.basename(p)) for p in backups()) or "<li>nincs</li>"
+    return ("<!doctype html><html lang=hu><meta charset=utf-8><title>jobwatch: sérült adatbázis</title>"
+            "<h1>Sérült az adatbázis (database damaged)</h1><p>A jobwatch nem dolgozik vele tovább: <code>%s</code></p>"
+            "<p>Adatbázis: <code>%s</code></p><p>Mentések itt: <code>%s</code>:</p><ul>%s</ul>"
+            "<p>Visszaállítás: állítsd le a jobwatch-ot, tedd félre a <code>jobs.db</code>, <code>jobs.db-wal</code> és <code>jobs.db-shm</code> "
+            "fájlt, másold egy mentést <code>jobs.db</code> néven, majd indítsd újra.</p>"
+            % (e(str(error)), e(database.path), e(backup_dir()), copies))
+
+
+class DamagedHandler(Handler):
+    """Every request gets the same page: what is wrong and how to restore."""
+    error = None
+
+    def _handle(self, method):
+        if auth_ok(self.headers.get("Authorization"), AUTH_PASSWORD):
+            status, body = 503, damaged_page(self.error).encode("utf-8")
+        else:
+            status, body = 401, b"Login required."
+        self.send_response(status)
+        if status == 401:
+            self.send_header("WWW-Authenticate", 'Basic realm="jobwatch", charset="UTF-8"')
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def open_database():
+    """Prepares the database; returns the error if it is damaged. Other errors (locked, disk full) are raised."""
+    try:
+        database.check()
+        database.init()
+        database.migrate()
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError as ex:
+        return ex
+
+
 def main():
     add_log_file()
-    database.init()
-    database.migrate()
+    error = open_database()
+    if error:
+        # exiting would only make the service manager restart us forever
+        log.error("The database is damaged, not starting: %s", error)
+        DamagedHandler.error = error
+        alert_damaged(error)
+        ThreadingHTTPServer((HOST, PORT), DamagedHandler).serve_forever()
+        return
     restore_cv_jobs()
     threading.Thread(target=backfill_docs, daemon=True).start()
     llm.observer = model_call   # every call to a language model goes to the activity log
@@ -112,4 +160,5 @@ def main():
     log.info("jobwatch starting: port %d, ntfy topic: %s", PORT, cfg["ntfy"]["topic"])
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=interview_loop, daemon=True).start()
+    threading.Thread(target=backup_loop, daemon=True).start()
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

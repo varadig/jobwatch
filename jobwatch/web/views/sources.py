@@ -6,6 +6,7 @@ from jobwatch.db import database
 from jobwatch.models import FETCHED_SOURCES, SOURCES_INFO, UNSUPPORTED
 from jobwatch.services.state import STATE
 from jobwatch.sources.custom import CUSTOM_TYPES
+from jobwatch.tuning import tuning
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import fmt_dt, parse_dt
 from jobwatch.web.components import ic, page, progress_html
@@ -107,7 +108,7 @@ def sources_page(flash=""):
         progress_html(), find, disabled, disabled, cfg["interval_minutes"], " Frissítés folyamatban." if busy else "", groups, uns)
     select_all = ("<script>document.addEventListener('change',function(ev){if(ev.target.matches('[data-select-all]'))"
                   "document.querySelectorAll('#src_rows input[type=checkbox]:not(:disabled)').forEach(function(c){c.checked=ev.target.checked})})</script>")
-    return page("Források", body + select_all, flash, refresh=3 if busy else 30, menu="")
+    return page("Források", body + select_all, flash, refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds, menu="")
 
 
 def custom_source_fields(i, src):

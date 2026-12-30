@@ -7,6 +7,7 @@ import re
 
 from jobwatch.domain.cvparse import parse_profile
 from jobwatch.llm import LlmError
+from jobwatch.tuning import tuning
 
 CVError = LlmError   # what the callers catch
 
@@ -643,7 +644,7 @@ PROFILE_SYSTEM = """You convert a candidate's CV into a structured profile.
 - Put contact details only in "contact".
 - Output only the JSON object."""
 
-MAX_CV_CHARS = 60000
+MAX_CV_CHARS = tuning.max_cv_chars
 
 
 def profile_from_text(llm, text):
