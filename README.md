@@ -2,9 +2,17 @@
 
 A self-hosted job watcher. It collects job postings from several sources, scores them against your
 keywords, sends a push or e-mail when a strong match appears, and can generate a CV and cover letter
-tailored to a posting with the Claude API. The web interface is in Hungarian and uses daisyUI.
+tailored to a posting with the Claude API. The web interface is in English and uses daisyUI.
 
-![jobwatch screenshot: the job list with scores, filters and the English interface](docs/screenshot.png)
+<p align="center">
+  <img src="docs/tour.gif" width="100%" alt="Jobwatch demo showing how to open a scored posting, save it and check upcoming interviews">
+</p>
+
+| Ranked jobs | Posting details | Upcoming interviews |
+| :---: | :---: | :---: |
+| [![Jobs ranked by match score](docs/jobs.png)](docs/jobs.png) | [![Job description and application actions](docs/detail.png)](docs/detail.png) | [![Interview schedule and calendar links](docs/interviews.png)](docs/interviews.png) |
+
+*Demo data · Select a screenshot to view it full size.*
 
 It is built on the Python standard library. CV PDFs need `reportlab`.
 
