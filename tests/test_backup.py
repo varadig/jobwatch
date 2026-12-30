@@ -83,7 +83,7 @@ class BackupTest(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as got:
                     urllib.request.urlopen("http://127.0.0.1:%d/" % httpd.server_address[1], timeout=10)
                 self.assertEqual(got.exception.code, 503)
-                self.assertIn(b"The database is damaged", got.exception.read())
+                self.assertIn("Sérült az adatbázis".encode(), got.exception.read())
             finally:
                 httpd.shutdown()
                 httpd.server_close()

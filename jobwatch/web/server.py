@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
 def damaged_page(error):
     copies = "".join("<li><code>%s</code></li>" % e(os.path.basename(p)) for p in backups()) or "<li>nincs</li>"
     return ("<!doctype html><html lang=hu><meta charset=utf-8><title>jobwatch: sérült adatbázis</title>"
-            "<h1>Sérült az adatbázis (database damaged)</h1><p>A jobwatch nem dolgozik vele tovább: <code>%s</code></p>"
+            "<h1>Sérült az adatbázis</h1><p>A jobwatch nem dolgozik vele tovább: <code>%s</code></p>"
             "<p>Adatbázis: <code>%s</code></p><p>Mentések itt: <code>%s</code>:</p><ul>%s</ul>"
             "<p>Visszaállítás: állítsd le a jobwatch-ot, tedd félre a <code>jobs.db</code>, <code>jobs.db-wal</code> és <code>jobs.db-shm</code> "
             "fájlt, másold egy mentést <code>jobs.db</code> néven, majd indítsd újra.</p>"
