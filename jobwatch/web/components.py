@@ -1,10 +1,12 @@
 """The building blocks of the pages: icons, the layout, form fields, sections."""
 import hashlib
+import json
 import os
 import re
 import threading
 import urllib.parse
 
+from jobwatch.i18n import EN, JS_KEYS, _, language
 from jobwatch.config import config_store
 from jobwatch.domain.workmode import mode_why, unknown_reason
 from jobwatch.env import STATIC_DIR
@@ -49,7 +51,7 @@ def ic(name, fill=False):
 
 def wm_html(k):
     """A work mode with its icon."""
-    return ic(WORK_ICONS.get(k, "help")) + " " + e(WORK_MODES.get(k, k))
+    return ic(WORK_ICONS.get(k, "help")) + " " + e(_(WORK_MODES.get(k, k)))
 
 
 def logo_html(company, files, size=40):
@@ -73,16 +75,16 @@ def mode_picker(r):
     if wm == "unknown" and src != "manual":
         short = unknown_reason(r)[0]
         why = "%s. %s" % (short[:1].upper() + short[1:], why)
-    return ('<form class="wm-pick" method="post" action="/job/%s"><p class="muted">%s</p><div class="wm-menu">%s'
+    return (_('<form class="wm-pick" method="post" action="/job/%s"><p class="muted">%s</p><div class="wm-menu">%s'
             '<button class="btn" name="work_mode" value="auto" title="A jobwatch döntse el újra">%s Automatikus</button>'
-            '</div></form>') % (qid, e(why), opts, ic("autorenew"))
+            '</div></form>')) % (qid, e(why), opts, ic("autorenew"))
 
 
 def mode_quick(r):
     """For a posting whose work mode is still unknown: one-click buttons to set it by hand (remembered)."""
     if (r.get("work_mode") or "unknown") != "unknown" or r.get("mode_src") == "manual":
         return ""
-    return ('<form class="wm-quick bar" method="post" action="/job/%s"><span class="muted">Munkarend megadása:</span>%s</form>' % (
+    return (_('<form class="wm-quick bar" method="post" action="/job/%s"><span class="muted">Munkarend megadása:</span>%s</form>') % (
         e(urllib.parse.quote(r["id"], safe="")), "".join(
             '<button class="btn" name="work_mode" value="%s">%s</button>' % (k, wm_html(k))
             for k in ("remote", "hybrid", "onsite"))))
@@ -129,13 +131,14 @@ def refresh_menu(extra="", label="Frissítés"):
             on = config_store.load().get("sources") or {}
     except Exception:
         on = {}
+    label = _(label)
     boxes = "".join('<label class="check"><input type="checkbox" class="checkbox" name="run_%s"> %s</label>' % (
-        k, e(SOURCES_INFO[k][0])) for k in FETCHED_SOURCES if on.get(k))
-    selected = ('<details class="fold"><summary>Kiválasztott források</summary><div class="rf-list">%s</div>'
-                '<button class="btn" name="selected" value="1">Kijelöltek frissítése</button></details>' % boxes) if boxes else ""
-    return ('<details class="pop"><summary class="btn">%s %s ▾</summary><div class="pop-body">%s'
+        k, e(_(SOURCES_INFO[k][0]))) for k in FETCHED_SOURCES if on.get(k))
+    selected = (_('<details class="fold"><summary>Kiválasztott források</summary><div class="rf-list">%s</div>'
+                '<button class="btn" name="selected" value="1">Kijelöltek frissítése</button></details>') % boxes) if boxes else ""
+    return (_('<details class="pop"><summary class="btn">%s %s ▾</summary><div class="pop-body">%s'
             '<form method="post" action="/run" class="rf-wrap"><button class="btn">%s Összes forrás frissítése</button>%s</form>'
-            '<a class="btn btn-link" href="/sources">Források és állapotuk</a></div></details>') % (
+            '<a class="btn btn-link" href="/sources">Források és állapotuk</a></div></details>')) % (
         ic("refresh"), label, extra, ic("refresh"), selected)
 
 
@@ -163,9 +166,10 @@ def script(name):
 
 def search_box(items, group="", placeholder="Keresés", fields=""):
     """A quick search that hides the non-matching items of the page as you type (static/js/search.js)."""
-    return ('<div class="pg-search js-only"><input class="input" type="search" data-search="%s" data-group="%s" data-fields="%s" '
+    placeholder = _(placeholder)
+    return (_('<div class="pg-search js-only"><input class="input" type="search" data-search="%s" data-group="%s" data-fields="%s" '
             'placeholder="%s" aria-label="%s" autocomplete="off"><p id="search_none" class="muted" role="status" hidden>'
-            'Nincs találat.</p></div>') % (e(items), e(group), e(fields), e(placeholder), e(placeholder))
+            'Nincs találat.</p></div>')) % (e(items), e(group), e(fields), e(placeholder), e(placeholder))
 
 
 # Before the stylesheet: the remembered theme (or the system's on the first visit), so the page never flashes.
@@ -184,24 +188,30 @@ def active_item(path):
         return "/docs"
     if path.startswith("/job/"):
         return "/"
-    for _, items in NAV:
+    for _group, items in NAV:
         for href, _label in items:
             if href != "/" and (path == href or path.startswith(href + "/")):
                 return href
     return "/" if path == "/" else ""
 
 
+def language_switch():
+    return '<div class="theme-switch js-only" role="group" aria-label="Language / Nyelv">%s</div>' % "".join(
+        '<button type="button" data-lang-set="%s" lang="%s" aria-pressed="%s">%s</button>' % (
+            code, code, "true" if code == language() else "false", name) for code, name in (("hu", "Magyar"), ("en", "English")))
+
+
 def rail_html():
     cur = active_item(getattr(REQ, "path", "/"))
-    groups = "".join('<span class="rail-group">%s</span>%s' % (group, "".join(
-        '<a href="%s"%s>%s</a>' % (h, ' aria-current="page"' if h == cur else "", l) for h, l in items))
+    groups = "".join('<span class="rail-group">%s</span>%s' % (_(group), "".join(
+        '<a href="%s"%s>%s</a>' % (h, ' aria-current="page"' if h == cur else "", _(l)) for h, l in items))
         for group, items in NAV)
-    return ('<header class="rail"><a class="brand" href="/"><span aria-hidden="true">◈</span> jobwatch</a>'
+    return (_('<header class="rail"><a class="brand" href="/"><span aria-hidden="true">◈</span> jobwatch</a>'
             '<button type="button" class="rail-menu js-only" aria-expanded="false" aria-controls="rail_drawer">Menü</button>'
             '<div class="rail-drawer" id="rail_drawer"><nav class="rail-nav" aria-label="Fő navigáció">%s%s</nav>'
             '<div class="theme-switch js-only" role="group" aria-label="Téma">'
             '<button type="button" data-theme-set="light">☀ Világos</button>'
-            '<button type="button" data-theme-set="dark">☾ Sötét</button></div></div></header>') % (groups, ACCOUNT_SLOT)
+            '<button type="button" data-theme-set="dark">☾ Sötét</button></div>%s</div></header>')) % (groups, ACCOUNT_SLOT, language_switch())
 
 
 def page_tuning():
@@ -210,22 +220,29 @@ def page_tuning():
         tuning.delay_ms, tuning.toast_seconds * 1000, tuning.scroll_boost, tuning.scroll_friction)
 
 
+def i18n_script():
+    """The English texts of the page scripts (T() in app.js)."""
+    if language() != "en":
+        return ""
+    return "<script>window.JW_I18N=%s</script>" % json.dumps({k: EN[k] for k in JS_KEYS}, ensure_ascii=False).replace("</", "<\\/")
+
+
 def page(title, body, flash="", refresh=0, heading=None, lead="", actions="", menu=None):
     """refresh: seconds between background updates of the page's [data-live] parts (0: none); see live.js.
     heading: the visible page title (None: title; "": the body brings its own). menu: the header menu (None: refresh)."""
-    running = '<span class="tag warn" role="status">%s frissítés folyamatban…</span>' % ic("hourglass_top") if STATE["running"] else ""
+    running = _('<span class="tag warn" role="status">%s frissítés folyamatban…</span>') % ic("hourglass_top") if STATE["running"] else ""
     heading = title if heading is None else heading
     head = ('<div class="pagehead">%s<div class="pagehead-actions"><span id="jw_running" data-live>%s</span>%s%s</div>%s</div>') % (
         "<h1>%s</h1>" % e(heading) if heading else "", running, actions, refresh_menu() if menu is None else menu,
         '<p class="lead">%s</p>' % lead if lead else "")
-    return ("""<!doctype html><html lang="hu" class="no-js"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    return (_("""<!doctype html><html lang="%s" class="no-js"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 %s
 <title>%s · jobwatch</title>
 <link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#17352f">
 <link href="%s" rel="stylesheet"><link rel="stylesheet" href="%s">%s</head><body data-poll="%d" %s><a class="skip" href="#main">Ugrás a tartalomra</a>
-<div class="app">%s<main id="main">%s%s%s</main></div>%s%s%s</body></html>"""
-            % (THEME_INIT, e(title), asset_url("css/daisyui.css"), asset_url("css/app.css"), script("app"), refresh, page_tuning(), rail_html(), head,
-               '<div class="flash" role="status">%s</div>' % e(flash) if flash else "", body, COMMON_DIALOGS, script("live"), script("search")))
+<div class="app">%s<main id="main">%s%s%s</main></div>%s%s%s</body></html>""")
+            % (language(), THEME_INIT, e(title), asset_url("css/daisyui.css"), asset_url("css/app.css"), i18n_script() + script("app"), refresh, page_tuning(), rail_html(), head,
+               '<div class="flash" role="status">%s</div>' % e(flash) if flash else "", body, _(COMMON_DIALOGS), script("live"), script("search")))
 
 
 CLEAR_DIALOG = """<dialog id="clear_dlg" class="modal" aria-labelledby="clear_h"><form method="post" action="/reset-jobs" class="modal-box">
@@ -261,18 +278,18 @@ def progress_html():
     if prog:
         pct = int(100 * prog["done"] / prog["total"]) if prog["total"] else 100
         icons = {"fetching": ic("hourglass_top"), "done": ic("check_circle"), "error": ic("error")}
-        words = {"fetching": "lekérés", "done": "kész", "error": "hiba"}
+        words = {"fetching": _("lekérés"), "done": _("kész"), "error": _("hiba")}
         rows = ""
         for n, s in prog["sources"].items():
-            first, _, rest = str(s).partition(" ")
+            first, _sep, rest = str(s).partition(" ")
             rows += '<span class="tag plain">%s %s: %s %s</span>' % (
-                icons.get(first, "•"), e(SOURCES_INFO.get(n, (n,))[0]), e(words.get(first, first)), e(rest))
-        parts.append('<div class="notice" role="status"><b>Források frissítése: %d / %d kész</b>'
+                icons.get(first, "•"), e(_(SOURCES_INFO.get(n, (n,))[0])), e(words.get(first, first)), e(rest))
+        parts.append(_('<div class="notice" role="status"><b>Források frissítése: %d / %d kész</b>'
                      '<progress class="progress progress-primary w-full" value="%d" max="100" style="width:100%%"></progress>'
-                     '<div class="tags">%s</div></div>' % (prog["done"], prog["total"], pct, rows))
+                     '<div class="tags">%s</div></div>') % (prog["done"], prog["total"], pct, rows))
     if enr and enr.get("total"):
-        parts.append('<div class="notice">LinkedIn-leírások: %d / %d letöltve a háttérben '
-                     '(a munkarend és a pont az érkezésükkor frissül).</div>' % (enr.get("done", 0), enr["total"]))
+        parts.append(_('<div class="notice">LinkedIn-leírások: %d / %d letöltve a háttérben '
+                     '(a munkarend és a pont az érkezésükkor frissül).</div>') % (enr.get("done", 0), enr["total"]))
     return '<div id="jw_progress" data-live>%s</div>' % "".join(parts)
 
 

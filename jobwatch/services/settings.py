@@ -1,6 +1,7 @@
 """Saving the Settings form."""
 import re
 
+from jobwatch.i18n import _
 from jobwatch.config import config_store
 from jobwatch.domain.scoring import SCORING_KINDS, parse_chips
 from jobwatch.models import FETCHED_SOURCES, WORK_MODES
@@ -51,13 +52,13 @@ def preset_action(f):
         with config_store.lock:
             cfg = config_store.load()
             if name == cfg.get("active_preset"):
-                return "Előbb válts másik profilra: ezt szerkeszted."
+                return _("Előbb válts másik profilra: ezt szerkeszted.")
             if name not in (cfg.get("presets") or {}):
-                return "Nincs ilyen profil."
+                return _("Nincs ilyen profil.")
             del cfg["presets"][name]
             cfg["combined_presets"] = [k for k in cfg.get("combined_presets") or [] if k != name]
             config_store.save(cfg)
-        return "A(z) „%s” profil törölve." % name
+        return _("A(z) „%s” profil törölve.") % name
     with config_store.lock:
         cfg = config_store.load()
         before = search_signature(cfg)
@@ -65,51 +66,51 @@ def preset_action(f):
         if act == "save":
             name = re.sub(r"\s+", " ", f.get("preset_name", "")).strip()[:60]
             if not name or name.startswith("tpl:"):
-                return "Adj nevet a profilnak."
+                return _("Adj nevet a profilnak.")
             cfg.setdefault("presets", {})[name] = preset_of(cfg)
             cfg["active_preset"], cfg["combined_presets"] = name, [k for k in combined if k != name]
-            msg = "Elmentve „%s” profilként, most ezt szerkeszted." % name
+            msg = _("Elmentve „%s” profilként, most ezt szerkeszted.") % name
         elif key == "preset_edit":
             k = f["preset_edit"]
             preset = preset_by_key(cfg, k)
             if preset is None:
-                return "Nincs ilyen profil."
+                return _("Nincs ilyen profil.")
             if k != active:
                 apply_preset(cfg, preset)
                 cfg["active_preset"] = k
                 cfg["combined_presets"] = ([active] if active else []) + [c for c in combined if c != k]
-            msg = "Szerkesztés: „%s”." % preset_label(k) + (" Ez egy sablon: mentéskor saját másolat készül." if k.startswith("tpl:") else "")
+            msg = _("Szerkesztés: „%s”.") % preset_label(k) + (_(" Ez egy sablon: mentéskor saját másolat készül.") if k.startswith("tpl:") else "")
         elif key == "preset_only":
             k = f["preset_only"]
             preset = preset_by_key(cfg, k)
             if preset is None:
-                return "Nincs ilyen profil."
+                return _("Nincs ilyen profil.")
             apply_preset(cfg, preset)
             cfg["active_preset"], cfg["combined_presets"] = k, []
-            msg = "Csak a(z) „%s” profillal keresünk és pontozunk." % preset_label(k)
+            msg = _("Csak a(z) „%s” profillal keresünk és pontozunk.") % preset_label(k)
         elif key == "preset_remove":
             k = f["preset_remove"]
             rest = [x for x in active_set(cfg) if x != k]
             if not rest:
-                return "Legalább egy profilnak aktívnak kell maradnia."
+                return _("Legalább egy profilnak aktívnak kell maradnia.")
             if k == active:
                 apply_preset(cfg, preset_by_key(cfg, rest[0]))
                 cfg["active_preset"], cfg["combined_presets"] = rest[0], rest[1:]
             else:
                 cfg["combined_presets"] = [c for c in combined if c != k]
-            msg = "A(z) „%s” profillal már nem keresünk." % preset_label(k)
+            msg = _("A(z) „%s” profillal már nem keresünk.") % preset_label(k)
         else:   # preset_add
             k = f["preset_add"]
             if preset_by_key(cfg, k) is None:
-                return "Nincs ilyen profil."
+                return _("Nincs ilyen profil.")
             if k not in active_set(cfg):
                 cfg["combined_presets"] = combined + [k]
-            msg = "A(z) „%s” profillal is keresünk." % preset_label(k)
+            msg = _("A(z) „%s” profillal is keresünk.") % preset_label(k)
         msg, changed = _finish(cfg, before, msg)
     rescore_all()
     with config_store.lock:
         pending = search_pending(config_store.load())
-    return msg + note + (PENDING_NOTE if pending else " A hirdetések újrapontozva.")
+    return msg + note + (_(PENDING_NOTE) if pending else _(" A hirdetések újrapontozva."))
 
 
 def sync_active_preset(cfg):
@@ -124,7 +125,7 @@ def sync_active_preset(cfg):
         name = free_preset_name(cfg, active[4:])
         cfg.setdefault("presets", {})[name] = preset_of(cfg)
         cfg["active_preset"] = name
-        return "A sablon nem változott; a módosításaid saját profilként mentve: „%s”." % name
+        return _("A sablon nem változott; a módosításaid saját profilként mentve: „%s”.") % name
     cfg.setdefault("presets", {})[active] = preset_of(cfg)
     return ""
 
@@ -194,6 +195,6 @@ def save_settings(f, sync=True, apply=True):
 
 
 def saved_message(res):
-    return (("Mentve. A keresés megváltozott, ezért az eddig talált hirdetéseket töröltük (%s), és új keresés indult: "
-             "a lista néhány percen belül újra feltöltődik." % KEPT_HU) if res else "Mentve, a hirdetések újrapontozva.") + (
+    return ((_("Mentve. A keresés megváltozott, ezért az eddig talált hirdetéseket töröltük (%s), és új keresés indult: "
+             "a lista néhány percen belül újra feltöltődik.") % _(KEPT_HU)) if res else _("Mentve, a hirdetések újrapontozva.")) + (
         " " + res.preset_note if res.preset_note else "")

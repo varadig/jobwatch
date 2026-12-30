@@ -3,6 +3,7 @@ import os
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from jobwatch.i18n import _
 
 
 def now_iso():
@@ -85,14 +86,14 @@ def days_ago(d):
 
 def rel_day(n):
     if n <= 0:
-        return "ma"
+        return _("ma")
     if n == 1:
-        return "tegnap"
+        return _("tegnap")
     if n < 14:
-        return "%d napja" % n
+        return _("%d napja") % n
     if n < 60:
-        return "%d hete" % (n // 7)
-    return "%d hónapja" % (n // 30)
+        return _("%d hete") % (n // 7)
+    return _("%d hónapja") % (n // 30)
 
 
 BUCKETS = [(0, "Ma"), (1, "Tegnap"), (6, "Ezen a héten (2–6 napja)"), (13, "Múlt héten (7–13 napja)"),
@@ -102,5 +103,5 @@ BUCKETS = [(0, "Ma"), (1, "Tegnap"), (6, "Ezen a héten (2–6 napja)"), (13, "M
 def bucket_of(n):
     for lim, name in BUCKETS:
         if n <= lim:
-            return name
-    return BUCKETS[-1][1]
+            return _(name)
+    return _(BUCKETS[-1][1])

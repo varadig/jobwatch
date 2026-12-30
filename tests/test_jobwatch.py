@@ -22,7 +22,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 # app.py reads its data folder when it is imported, so point it at a throwaway one.
 os.environ.setdefault("JOBWATCH_DATA", tempfile.mkdtemp(prefix="jobwatch-test-"))
-from jobwatch import config, cvgen, env, llm, models, search, tuning
+from jobwatch import config, cvgen, env, i18n, llm, models, search, tuning
 from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.domain import identity, scoring, workmode
@@ -215,6 +215,31 @@ class CvDefaults(unittest.TestCase):
         for key in ("name", "headline", "contact", "summary", "skills", "experience", "languages", "objective"):
             self.assertIn(key, cvgen.DEFAULT_PROFILE)
         self.assertEqual(cvgen.DEFAULT_PROFILE["name"], "Your Name")
+
+
+class Languages(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(i18n.set_language, "hu")
+
+    def test_the_cookie_and_the_gateway_header_pick_the_language(self):
+        self.assertEqual(i18n.pick_language({}), "hu")
+        self.assertEqual(i18n.pick_language({"Cookie": "a=1; jw-lang=en"}), "en")
+        self.assertEqual(i18n.pick_language({"X-Jobwatch-Lang": "en", "Cookie": "jw-lang=hu"}), "en")
+
+    def test_only_whole_interface_texts_are_translated(self):
+        i18n.set_language("en")
+        self.assertEqual(i18n._('<h2 title="Mentés">Állások</h2>'), '<h2 title="Save">Jobs</h2>')
+        self.assertEqual(i18n._("Állások Kft. hirdetése"), "Állások Kft. hirdetése")
+
+    def test_pages_are_english_when_asked(self):
+        i18n.set_language("en")
+        for html_ in (settings_view.settings_page(), outreach_view.outreach_page({}), jobs_view.jobs_page({})):
+            self.assertIn('<html lang="en"', html_)
+            self.assertIn("window.JW_I18N=", html_)
+            for word in (">Beállítások<", ">Mentés<", ">Keresés<", ">Frissítés<"):
+                self.assertNotIn(word, html_)
+        i18n.set_language("hu")
+        self.assertIn('<html lang="hu"', settings_view.settings_page())
 
 
 class Redesign(unittest.TestCase):

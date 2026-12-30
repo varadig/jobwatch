@@ -3,6 +3,7 @@ import re
 import secrets
 from datetime import datetime, timedelta
 
+from jobwatch.i18n import _
 from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.models import INTERVIEW_STATUS
@@ -76,7 +77,7 @@ class InterviewsController(Controller):
         f = req.form
         start, minutes = interview_fields(f)
         if not start or not f.get("iv_company", "").strip():
-            return Response.redirect("/interviews", "Add meg a céget, a dátumot és az időpontot.", "add")
+            return Response.redirect("/interviews", _("Add meg a céget, a dátumot és az időpontot."), "add")
         with database.connect() as con:
             job_id = f.get("job_id") or None
             if job_id and not con.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
@@ -87,8 +88,8 @@ class InterviewsController(Controller):
         with config_store.lock:
             cfg = config_store.load()
         researching = interview_cfg(cfg)["research"] and researcher.start(iid)
-        return Response.redirect("/interviews/%d" % iid, "Interjú hozzáadva; a napján és előtte is kapsz emlékeztetőt."
-                                 + (" A Claude utánanéz a cégnek." if researching else ""))
+        return Response.redirect("/interviews/%d" % iid, _("Interjú hozzáadva; a napján és előtte is kapsz emlékeztetőt.")
+                                 + (_(" A Claude utánanéz a cégnek.") if researching else ""))
 
     def update(self, req):
         """The buttons and the edit form of an interview."""
@@ -98,26 +99,26 @@ class InterviewsController(Controller):
         with database.connect() as con:
             interviews = InterviewRepository(con)
             if not interviews.get(iid):
-                return Response.redirect("/interviews", "Ez az interjú már nincs meg.")
+                return Response.redirect("/interviews", _("Ez az interjú már nincs meg."))
             if act == "save":
                 start, minutes = interview_fields(f)
                 if not start or not f.get("iv_company", "").strip():
-                    return Response.redirect(here, "Add meg a céget, a dátumot és az időpontot.")
+                    return Response.redirect(here, _("Add meg a céget, a dátumot és az időpontot."))
                 interviews.update(iid, company=f["iv_company"].strip()[:120], role=f.get("iv_role", "").strip()[:200],
                                   starts=start.isoformat(timespec="minutes"), minutes=minutes,
                                   place=f.get("iv_place", "").strip()[:500], people=f.get("iv_people", "").strip()[:500],
                                   notes=f.get("iv_notes", "").strip()[:4000])
-                return Response.redirect(here, "Mentve.")
+                return Response.redirect(here, _("Mentve."))
             if act in INTERVIEW_STATUS:
                 interviews.update(iid, status=act)
-                return Response.redirect(here, "Új állapot: %s." % INTERVIEW_STATUS[act])
+                return Response.redirect(here, _("Új állapot: %s.") % _(INTERVIEW_STATUS[act]))
             if act == "delete":
                 interviews.delete(iid)
-                return Response.redirect("/interviews", "Interjú törölve.")
+                return Response.redirect("/interviews", _("Interjú törölve."))
         if act == "research":
-            return Response.redirect(here, "A Claude utánanéz a cégnek…" if researcher.start(iid, force=True)
-                                     else "A kutatáshoz Claude kell (webes keresés): Beállítások → AI-modellek.")
-        return Response.redirect(here, "Nincs teendő.")
+            return Response.redirect(here, _("A Claude utánanéz a cégnek…") if researcher.start(iid, force=True)
+                                     else _("A kutatáshoz Claude kell (webes keresés): Beállítások → AI-modellek."))
+        return Response.redirect(here, _("Nincs teendő."))
 
     def save_settings(self, req):
         f = req.form
@@ -133,7 +134,7 @@ class InterviewsController(Controller):
             iv["from_mail"] = "iv_from_mail" in f
             iv["research"] = "iv_research" in f
             config_store.save(cfg)
-        return Response.redirect("/interviews", "Mentve.")
+        return Response.redirect("/interviews", _("Mentve."))
 
     def mailbox(self, req):
         f = req.form
@@ -145,7 +146,7 @@ class InterviewsController(Controller):
         elif act == "test":
             msg = mailbox_book.test(f.get("mb_id", ""))
         else:
-            msg = "Nincs teendő."
+            msg = _("Nincs teendő.")
         return Response.redirect("/interviews", msg, "mailboxes")
 
     def scan(self, req):

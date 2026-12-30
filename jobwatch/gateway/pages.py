@@ -1,6 +1,7 @@
 """The gateway's own pages (login, code entry, account). Self-contained: inline CSS, no worker assets."""
 import html
 
+from jobwatch.i18n import _, language
 from jobwatch.gateway import settings
 
 # the same tokens and theme key as the app (static/css/app.css): the gateway is one origin with it
@@ -31,39 +32,39 @@ def e(x):
 
 def page(title, body, status_note=""):
     note = '<p class="err" role="alert">%s</p>' % e(status_note) if status_note else ""
-    return ('<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '%s<title>%s</title><style>%s</style></head><body><main>%s%s</main></body></html>' % (THEME, e(title), CSS, note, body))
+    return ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '%s<title>%s</title><style>%s</style></head><body><main>%s%s</main></body></html>' % (language(), THEME, e(title), CSS, note, body))
 
 
 def login(note=""):
-    buttons = "".join('<a class="btn" href="/auth/%s">Folytatás ezzel: %s</a>' % (k, e(settings.PROVIDERS[k]["label"]))
+    buttons = "".join(_('<a class="btn" href="/auth/%s">Folytatás ezzel: %s</a>') % (k, e(settings.PROVIDERS[k]["label"]))
                       for k in settings.enabled_providers())
-    return page("jobwatch belépés",
-                '<h1>jobwatch</h1><p class="sub">Belépés e-mailben küldött, egyszer használható kóddal.</p>'
+    return page(_("jobwatch belépés"),
+                _('<h1>jobwatch</h1><p class="sub">Belépés e-mailben küldött, egyszer használható kóddal.</p>'
                 '<form method="post" action="/login/email"><label class="field">E-mail-cím<input type="email" name="email" '
-                'placeholder="te@pelda.hu" autocomplete="email" required autofocus></label><button class="primary">Kód kérése</button></form>'
+                'placeholder="te@pelda.hu" autocomplete="email" required autofocus></label><button class="primary">Kód kérése</button></form>')
                 + ("<hr>" + buttons if buttons else ""), note)
 
 
 def code_form(pid, email, note=""):
-    return page("Kód megadása",
-                '<h1>Ellenőrizd a leveleidet</h1><p class="sub">Hatjegyű kódot küldtünk ide: %s. 10 percig érvényes.</p>'
+    return page(_("Kód megadása"),
+                _('<h1>Ellenőrizd a leveleidet</h1><p class="sub">Hatjegyű kódot küldtünk ide: %s. 10 percig érvényes.</p>'
                 '<form method="post" action="/login/verify"><input type="hidden" name="pid" value="%s">'
                 '<label class="field">Kód<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" '
                 'maxlength="6" placeholder="123456" required autofocus></label><button class="primary">Belépés</button></form>'
-                '<p><a href="/login">Vissza, új kód kérése</a></p>' % (e(email), e(pid)), note)
+                '<p><a href="/login">Vissza, új kód kérése</a></p>') % (e(email), e(pid)), note)
 
 
 def account(user, note=""):
-    return page("Fiók",
-                '<h1>Fiókbeállítások</h1><p class="sub">%s</p>'
+    return page(_("Fiók"),
+                _('<h1>Fiókbeállítások</h1><p class="sub">%s</p>'
                 '<form method="post" action="/account/mfa"><label class="check"><input type="checkbox" name="mfa" value="1"%s> '
                 '<span>Google vagy Facebook után is kérek e-mailes kódot</span></label>'
                 '<button>Mentés</button></form>'
                 '<form method="post" action="/logout"><button>Kijelentkezés</button></form><hr>'
                 '<form method="post" action="/account/delete" onsubmit="return confirm(\'Végleg törlöd a fiókot és minden adatát?\')">'
                 '<label class="check"><input type="checkbox" required> <span>Értem, hogy a fiók és minden adatom véglegesen törlődik.</span></label>'
-                '<button class="danger">Fiók és adatok törlése</button></form><p><a href="/">← Vissza a munkához</a></p>'
+                '<button class="danger">Fiók és adatok törlése</button></form><p><a href="/">← Vissza a munkához</a></p>')
                 % (e(user["email"]), " checked" if user["mfa"] else ""), note)
 
 

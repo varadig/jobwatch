@@ -9,6 +9,7 @@ import unicodedata
 import zipfile
 from datetime import datetime
 
+from jobwatch.i18n import _
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
@@ -99,7 +100,7 @@ def pdf_text(data):
     reader = PdfReader(io.BytesIO(data))
     text = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
     if not text:
-        raise ValueError("A PDF-ből nem olvasható ki szöveg (valószínűleg szkennelt kép). Illeszd be inkább a szöveget.")
+        raise ValueError(_("A PDF-ből nem olvasható ki szöveg (valószínűleg szkennelt kép). Illeszd be inkább a szöveget."))
     return text
 
 
@@ -343,18 +344,18 @@ class Applications:
             render_cv_files(jid, data)
             with database.connect() as con:
                 con.execute("UPDATE cvs SET data=? WHERE job_id=?", (json.dumps(data, ensure_ascii=False), jid))
-            return "Mentve, a PDF-ek újraépültek."
+            return _("Mentve, a PDF-ek újraépültek.")
         except LookupError:
             raise
         except Exception as ex:
-            return "Nem mentettük: %s" % ex
+            return _("Nem mentettük: %s") % ex
 
     def send(self, jid, to, subject, body, attach="cv", with_letter=False):
         """Sends the documents by e-mail and marks the posting applied."""
         from jobwatch.services.notify import notifier
         to = (to or "").strip()
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", to):
-            return "Érvénytelen címzett."
+            return _("Érvénytelen címzett.")
         with database.connect() as con:
             job = self._job(con, jid)
         paths = cv_paths(jid)
@@ -365,7 +366,7 @@ class Applications:
             kinds = ["own"] + (["letter"] if with_letter else [])
             paths["own"] = OWN_CV_PATH
         if not all(paths.get(k) and os.path.isfile(paths[k]) for k in kinds):
-            return "Még nincs mit csatolni: előbb készítsd el a dokumentumokat, vagy töltsd fel az önéletrajzodat."
+            return _("Még nincs mit csatolni: előbb készítsd el a dokumentumokat, vagy töltsd fel az önéletrajzodat.")
         files = []
         for k in kinds:
             with open(paths[k], "rb") as fh:
@@ -376,7 +377,7 @@ class Applications:
             notifier.email(cfg, (subject or "").strip() or "Application: " + job["title"], body or "", to=to,
                            attachments=files)
         except Exception as ex:
-            return "Küldési hiba: %s" % ex
+            return _("Küldési hiba: %s") % ex
         with database.connect() as con:
             con.execute("INSERT INTO cvs(job_id,status,sent_to,sent_at) VALUES(?, 'sent', ?, ?) ON CONFLICT(job_id) "
                         "DO UPDATE SET sent_to=excluded.sent_to, sent_at=excluded.sent_at", (jid, to, now_iso()))
@@ -387,7 +388,7 @@ class Applications:
                 write_job_info(os.path.dirname(paths["cv"]), job, json.loads(cvrow["data"]), cvrow)
             except Exception:
                 log.exception("info.json update")
-        return "Elküldve: %s" % to
+        return _("Elküldve: %s") % to
 
 
 applications = Applications()

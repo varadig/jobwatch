@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime
 
+from jobwatch.i18n import _
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
@@ -87,7 +88,7 @@ def imap_open(mb):
     M = imaplib.IMAP4_SSL(mb["host"], int(mb.get("port") or 993), timeout=30)
     try:
         M.login(mb["user"], mb["password"])
-        typ, _ = M.select('"%s"' % (mb.get("folder") or "INBOX").replace('"', ""), readonly=True)
+        typ, _data = M.select('"%s"' % (mb.get("folder") or "INBOX").replace('"', ""), readonly=True)
         if typ != "OK":
             raise RuntimeError("cannot open the folder %s" % (mb.get("folder") or "INBOX"))
     except Exception:
@@ -104,7 +105,7 @@ def imap_error(ex):
     if isinstance(ex, bytes) or t.startswith("b'"):
         t = t[2:-1]
     if "AUTHENTICATIONFAILED" in t.upper() or "invalid credentials" in t.lower() or "authentication failed" in t.lower():
-        return "a bejelentkezés elutasítva (a legtöbb szolgáltatónál alkalmazásjelszó kell, nem a rendes jelszó)"
+        return _("a bejelentkezés elutasítva (a legtöbb szolgáltatónál alkalmazásjelszó kell, nem a rendes jelszó)")
     return t[:200] or type(ex).__name__
 
 
@@ -182,13 +183,13 @@ class MailboxBook:
         user = (user or "").strip()
         password = re.sub(r"\s+", "", password or "")   # app passwords are shown in groups with spaces
         if not user or "@" not in user or not password:
-            return "Add meg az e-mail-címet és az (alkalmazás)jelszavát."
+            return _("Add meg az e-mail-címet és az (alkalmazás)jelszavát.")
         mb = {"id": secrets.token_hex(4), "label": user, "user": user, "password": password,
               "host": (host or "").strip() or imap_host_for(user), "port": 993, "folder": (folder or "").strip() or "INBOX"}
         try:
             imap_open(mb).logout()
         except Exception as ex:
-            return "Nem sikerült belépni ide: %s: %s. Semmit nem mentettünk." % (user, imap_error(ex))
+            return _("Nem sikerült belépni ide: %s: %s. Semmit nem mentettünk.") % (user, imap_error(ex))
         with config_store.lock:
             cfg = config_store.load()
             iv = cfg.setdefault("interviews", {})
@@ -196,7 +197,7 @@ class MailboxBook:
             config_store.save(cfg)
         set_mailbox_state(mb["id"], "")
         threading.Thread(target=scan_interview_mails, daemon=True).start()
-        return "%s hozzáadva; az utóbbi napok leveleit most ellenőrizzük." % user
+        return _("%s hozzáadva; az utóbbi napok leveleit most ellenőrizzük.") % user
 
     def remove(self, mid):
         with config_store.lock:
@@ -205,21 +206,21 @@ class MailboxBook:
             boxes = iv.get("mailboxes") or []
             mb = next((m for m in boxes if m.get("id") == mid), None)
             if not mb:
-                return "Nincs ilyen postafiók."
+                return _("Nincs ilyen postafiók.")
             iv["mailboxes"] = [m for m in boxes if m.get("id") != mid]
             config_store.save(cfg)
-        return "%s eltávolítva." % mb["user"]
+        return _("%s eltávolítva.") % mb["user"]
 
     def test(self, mid):
         with config_store.lock:
             cfg = config_store.load()
         mb = next((m for m in interview_mailboxes(cfg) if m["id"] == mid), None)
         if not mb:
-            return "Nincs ilyen postafiók."
+            return _("Nincs ilyen postafiók.")
         try:
             imap_open(mb).logout()
             set_mailbox_state(mid, "")
-            return "%s: a bejelentkezés működik." % mb["label"]
+            return _("%s: a bejelentkezés működik.") % mb["label"]
         except Exception as ex:
             set_mailbox_state(mid, imap_error(ex))
             return "%s: %s" % (mb["label"], imap_error(ex))
@@ -291,15 +292,15 @@ def interview_from_mail(cfg, sender, subject, sent, msg, companies):
 def scan_interview_mails():
     """Finds interviews in the mailbox (new e-mails only), saves them, and tells you on ntfy. Returns a message."""
     if not IV_LOCK.acquire(blocking=False):
-        return "A levelek ellenőrzése már fut."
+        return _("A levelek ellenőrzése már fut.")
     try:
         with config_store.lock:
             cfg = config_store.load()
         if not interview_cfg(cfg)["from_mail"]:
-            return "Az interjúk keresése az e-mailekben ki van kapcsolva."
+            return _("Az interjúk keresése az e-mailekben ki van kapcsolva.")
         mails, mail_errs = read_interview_mails(cfg)
         if mail_errs and not mails and len(mail_errs) == len(interview_mailboxes(cfg)):
-            return "A postafiók nem olvasható: %s" % "; ".join(mail_errs)
+            return _("A postafiók nem olvasható: %s") % "; ".join(mail_errs)
         with database.connect() as con:
             companies = [r["company"] for r in con.execute(
                 "SELECT DISTINCT company FROM jobs WHERE company<>'' AND (status IN ('applied','saved') OR id IN "
@@ -354,10 +355,10 @@ def scan_interview_mails():
                 researcher.start(iid)
         if errs:
             log.warning("Interview e-mail errors: %s", "; ".join(errs))
-        msg = "%d levél ellenőrizve: %d új interjú%s." % (len(mails), len(added),
-                                                               (", %d módosult" % changed) if changed else "")
+        msg = _("%d levél ellenőrizve: %d új interjú%s.") % (len(mails), len(added),
+                                                               (_(", %d módosult") % changed) if changed else "")
         record("interview", "Mailbox scan: " + msg + (" Errors: %s" % "; ".join(errs)[:300] if errs else ""),
                level="warn" if errs else "info", checked=len(mails), added=len(added), changed=changed, errors=errs)
-        return msg + (" Hibák: %s" % "; ".join(errs)[:300] if errs else "")
+        return msg + (_(" Hibák: %s") % "; ".join(errs)[:300] if errs else "")
     finally:
         IV_LOCK.release()

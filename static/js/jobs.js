@@ -85,7 +85,7 @@ function setStatus(href, status) {
   return fetch(href, {method: "POST", body: new URLSearchParams({status: status}), headers: {"X-Requested-With": "jobwatch"}})
     .then(function (r) { if (!r.ok) throw r; });
 }
-var LABEL = {hidden: "Elrejtve", seen: "Visszatéve az aktívakhoz", saved: "Mentve", applied: "Jelentkezettnek jelölve", "new": "Újnak jelölve"};
+var LABEL = {hidden: T("Elrejtve"), seen: T("Visszatéve az aktívakhoz"), saved: T("Mentve"), applied: T("Jelentkezettnek jelölve"), "new": T("Újnak jelölve")};
 function after(href, index, focusNext) {
   return refresh().then(function () {
     var still = card(href);
@@ -107,17 +107,17 @@ panel.addEventListener("submit", function (ev) {
   var body = new URLSearchParams(new FormData(f, sub));   // before the buttons are disabled: a disabled one is left out
   f.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
   send(f, body).then(function () {
-    live.textContent = title + ": " + (LABEL[status] || "munkarend módosítva");
-    if (status) window.jwToast(title + " · " + LABEL[status], "Visszavonás", function () {
+    live.textContent = title + ": " + (LABEL[status] || T("munkarend módosítva"));
+    if (status) window.jwToast(title + " · " + LABEL[status], T("Visszavonás"), function () {
       setStatus(href, previous).then(function () { return refresh(); }).then(function () {
         if (card(href) && !narrow.matches) load(href, true);
-      }).catch(function () { window.jwToast("A visszavonás nem sikerült."); });
+      }).catch(function () { window.jwToast(T("A visszavonás nem sikerült.")); });
     });
     if (status) return after(href, Math.max(0, index), true);
     return load(href, true).then(refresh);
   }).catch(function () {
     f.querySelectorAll("button").forEach(function (b) { b.disabled = false; });
-    window.jwToast("Nem sikerült menteni.", "Újrapróbálás", function () { f.requestSubmit(sub || undefined); });
+    window.jwToast(T("Nem sikerült menteni."), T("Újrapróbálás"), function () { f.requestSubmit(sub || undefined); });
   });
 });
 panel.addEventListener("click", function (ev) {

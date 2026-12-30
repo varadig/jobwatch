@@ -5,6 +5,7 @@ import os
 import re
 import time
 
+from jobwatch.i18n import _
 from jobwatch.config import migrate_scoring, migrate_search
 from jobwatch.env import TEMPLATE_DIR
 
@@ -116,7 +117,7 @@ def active_set(cfg):
 
 
 def preset_label(key):
-    return "%s (sablon)" % key[4:] if (key or "").startswith("tpl:") else key
+    return _("%s (sablon)") % key[4:] if (key or "").startswith("tpl:") else key
 
 
 def search_profiles(cfg):

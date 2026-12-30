@@ -1,6 +1,7 @@
 """Remote, hybrid or on-site: the rules that read it from a posting, and why it is unknown."""
 import re
 
+from jobwatch.i18n import _
 from jobwatch.models import SOURCES_INFO
 
 WT_LINKEDIN = {"2": "remote", "3": "hybrid", "1": "onsite"}
@@ -110,14 +111,14 @@ UNKNOWN_WHY = {
 def unknown_reason(r):
     """(short, long) reason why the work mode of r is unknown."""
     note = r.get("mode_note") or ""
-    code, _, extra = note[1:].partition("|") if note.startswith("?") else ("", "", "")
+    code, _sep, extra = note[1:].partition("|") if note.startswith("?") else ("", "", "")
     linkedin = (r.get("urlkey") or "").startswith("li:") or r.get("source") == "linkedin"
     if not code:  # not checked yet: say what it is waiting for
         code = "li_wait" if linkedin and not (r.get("description") or "") else "pending"
-    by = {"claude": " és a Claude", "claude_off": "; a Claude ki van kapcsolva a Beállításokban", "no_key": "; nincs AI-kulcs",
-          "claude_error": "; a Claude nem volt elérhető", "": ""}.get(extra, "")
+    by = {"claude": _(" és a Claude"), "claude_off": _("; a Claude ki van kapcsolva a Beállításokban"), "no_key": _("; nincs AI-kulcs"),
+          "claude_error": _("; a Claude nem volt elérhető"), "": ""}.get(extra, "")
     board = SOURCES_INFO.get(r.get("source"), (r.get("source") or "",))[0]
-    short, long_ = UNKNOWN_WHY.get(code, UNKNOWN_WHY["pending"])
+    short, long_ = (_(x) for x in UNKNOWN_WHY.get(code, UNKNOWN_WHY["pending"]))
     if code == "board_none":
         return short % board, long_ % (board, by)
     return short, (long_ % by) if "%s" in long_ else long_
@@ -126,14 +127,14 @@ def unknown_reason(r):
 def mode_why(r):
     src, note = r.get("mode_src") or "", r.get("mode_note") or ""
     if src == "manual":
-        return "Te állítottad be."
+        return _("Te állítottad be.")
     if src in ("source", "page"):
-        return "Pontos adat: %s." % (note or "a forrásból")
+        return "Pontos adat: %s." % (note or _("a forrásból"))
     if src == "text":
-        return "A hirdetés szövegéből: %s" % note
+        return _("A hirdetés szövegéből: %s") % note
     if src == "claude":
-        return "A Claude olvasta ki a hirdetésből: %s" % note
+        return _("A Claude olvasta ki a hirdetésből: %s") % note
     if (r.get("work_mode") or "unknown") == "unknown":
         long_ = unknown_reason(r)[1]
-        return long_ if "Állítsd be itt" in long_ else long_ + " Itt beállíthatod."
-    return "A hirdetés szövegéből."
+        return long_ if _("Állítsd be itt") in long_ else long_ + _(" Itt beállíthatod.")
+    return _("A hirdetés szövegéből.")

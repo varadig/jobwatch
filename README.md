@@ -2,11 +2,11 @@
 
 A self-hosted job watcher. It collects job postings from several sources, scores them against your
 keywords, sends a push or e-mail when a strong match appears, and can generate a CV and cover letter
-tailored to a posting with the Claude API. The web interface is in English and uses daisyUI.
+tailored to a posting with the Claude API. The web interface is available in Hungarian (default) and English, switched in the menu.
 
-## Preview of the new Hungarian interface
+## Preview
 
-These demos use sample data from the development version. The current main branch still has the English interface.
+The screenshots show the English interface with sample data, in the light and dark themes.
 
 <p align="center">
   <picture>

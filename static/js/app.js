@@ -1,4 +1,23 @@
 // Every page: theme switch, navigation menu, popups, confirmations, toasts, list-and-detail decks, remembered filters.
+// T(text): the English version of an interface text when that language is picked (window.JW_I18N, see i18n.py).
+window.T = function (text) {
+  var d = window.JW_I18N;
+  if (!d) return text;
+  function one(p) { var k = p.trim(); return Object.prototype.hasOwnProperty.call(d, k) ? p.replace(k, d[k]) : p; }
+  if (Object.prototype.hasOwnProperty.call(d, text.trim())) return one(text);
+  return text.split(/(<[^>]*>)/).map(function (p) {
+    if (p.charAt(0) !== "<") return one(p);
+    return p.replace(/((?:placeholder|title|aria-label)=")([^"]*)(")/g, function (m, a, v, b) { return a + one(v) + b; });
+  }).join("");
+};
+(function () {  // the language is a cookie the server reads; switching reloads the page
+  document.addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-lang-set]");
+    if (!b) return;
+    document.cookie = "jw-lang=" + b.dataset.langSet + ";path=/;max-age=31536000;samesite=lax";
+    location.reload();
+  });
+})();
 (function () {  // the Jobs page's filters are remembered in this browser: the Jobs link opens them again
   var K = "jw_jobs_query", saved = null;
   try {
@@ -92,14 +111,14 @@
     f.querySelectorAll('input[name="attach"]:checked, input[name="attach_letter"]:checked').forEach(function (c) {
       files.push(c.closest("label").textContent.trim());
     });
-    return "Címzett: " + val(f, "to") + "\nTárgy: " + val(f, "subject") + "\nCsatolmány: " + (files.join(", ") || "nincs") +
+    return T("Címzett: ") + val(f, "to") + "\nTárgy: " + val(f, "subject") + "\nCsatolmány: " + (files.join(", ") || T("nincs")) +
       "\n\n" + val(f, "body");
   }
   function ask(text, summary, ok, run, danger) {
     var d = document.getElementById("confirm_dlg"), s = document.getElementById("confirm_summary"), b = document.getElementById("confirm_ok");
     document.getElementById("confirm_text").textContent = text;
     s.textContent = summary || ""; s.hidden = !summary;
-    b.textContent = ok || "Rendben";
+    b.textContent = ok || T("Rendben");
     b.className = "btn " + (danger ? "btn-danger" : "btn-primary");
     pending = run;
     d.showModal();
@@ -172,7 +191,7 @@
     if (more) {
       var open = more.closest(".deck-list").classList.toggle("open");
       more.setAttribute("aria-expanded", open);
-      more.textContent = open ? "Lista bezárása" : "Lista megnyitása";
+      more.textContent = open ? "Lista bezárása" : T("Lista megnyitása");
       return;
     }
     var pick = ev.target.closest("[data-pick]");

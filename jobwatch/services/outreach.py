@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from jobwatch.i18n import _
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
@@ -83,24 +84,24 @@ def outreach_action(oid, f):
     with database.connect() as con:
         r = con.execute("SELECT * FROM outreach WHERE id=?", (oid,)).fetchone()
         if not r:
-            return "Nincs ilyen üzenet."
+            return _("Nincs ilyen üzenet.")
         if act == "delete":
             con.execute("DELETE FROM outreach WHERE id=?", (oid,))
-            return "Törölve."
+            return _("Törölve.")
         if "message" in f:
             con.execute("UPDATE outreach SET message=?, subject=? WHERE id=?",
                         (f.get("message", "").strip(), f.get("subject", r["subject"] or "").strip(), oid))
         if act == "sent":
             con.execute("UPDATE outreach SET status='sent', sent_at=? WHERE id=?", (now_iso(), oid))
-            return "Elküldöttnek jelölve, átkerült az Elküldve fülre."
+            return _("Elküldöttnek jelölve, átkerült az Elküldve fülre.")
         if act == "unsent":
             con.execute("UPDATE outreach SET status='draft', sent_at=NULL WHERE id=?", (oid,))
-            return "Visszakerült a piszkozatok közé."
+            return _("Visszakerült a piszkozatok közé.")
         if act == "regen":
             con.execute("UPDATE outreach SET status='running', error=NULL WHERE id=?", (oid,))
     if act == "regen":
         threading.Thread(target=outreach_generate, args=(oid,), daemon=True).start()
-        return "Újraírás folyamatban…"
+        return _("Újraírás folyamatban…")
     if act == "send":
         with config_store.lock:
             cfg = config_store.load()
@@ -110,11 +111,11 @@ def outreach_action(oid, f):
         try:
             notifier.email(cfg, r["subject"] or "Hello", (r["message"] or "") + ("\n\n" + sig if sig else ""), to=r["contact"])
         except Exception as ex:
-            return "Küldési hiba: %s" % ex
+            return _("Küldési hiba: %s") % ex
         with database.connect() as con:
             con.execute("UPDATE outreach SET status='sent', sent_at=? WHERE id=?", (now_iso(), oid))
-        return "Elküldve ide: %s." % r["contact"]
-    return "Mentve."
+        return _("Elküldve ide: %s.") % r["contact"]
+    return _("Mentve.")
 
 
 LINKEDIN_PROFILE_RE = re.compile(r"^https?://([a-z]{2,3}\.)?(www\.)?linkedin\.com/in/([^/?#]+)", re.I)
@@ -131,7 +132,7 @@ def linkedin_preview(url):
     One request, only when the user pastes the link. Falls back to the name in the address."""
     m = LINKEDIN_PROFILE_RE.match((url or "").strip())
     if not m:
-        return {"ok": False, "error": "Ez nem LinkedIn-profil hivatkozás (linkedin.com/in/…)."}
+        return {"ok": False, "error": _("Ez nem LinkedIn-profil hivatkozás (linkedin.com/in/…).")}
     clean = "https://www.linkedin.com/in/%s/" % m.group(3)
     guess = {"ok": True, "url": clean, "name": name_from_slug(m.group(3)), "title": "", "from": "address"}
     try:
@@ -144,7 +145,7 @@ def linkedin_preview(url):
     if not title or re.search(r"sign ?up|sign ?in|log ?in|authwall|join linkedin", title, re.I):
         return guess  # login wall: the profile is not public
     title = re.sub(r"\s*\|\s*LinkedIn\s*$", "", title)
-    name, _, headline = title.partition(" - ")
+    name, _sep, headline = title.partition(" - ")
     d = re.search(r'<meta[^>]+(?:property="og:description"|name="description")[^>]+content="([^"]*)"', pg)
     # "headline · about text · Experience: X · Education: Y · Location: Z · 500 connections … View … profile …"
     about = re.split(r"\s·\s*\d[\d,+]*\s+(?:connections|followers)|View [^·]{0,80}profile on LinkedIn",
@@ -242,10 +243,10 @@ def recruiters_from_form(f):
 def outreach_create(f):
     recs = recruiters_from_form(f)
     if not recs:
-        return "Adj meg legalább egy toborzót névvel."
+        return _("Adj meg legalább egy toborzót névvel.")
     channel = f.get("channel") if f.get("channel") in cvgen.OUTREACH_CHANNELS else "linkedin_message"
     if channel == "linkedin_intro" and not f.get("via", "").strip():
-        return "Bemutatás kéréséhez add meg a közös ismerős nevét."
+        return _("Bemutatás kéréséhez add meg a közös ismerős nevét.")
     ids = []
     with database.connect() as con:
         for rc in recs[:20]:
@@ -259,4 +260,4 @@ def outreach_create(f):
             ids.append(cur.lastrowid)
     for oid in ids:
         threading.Thread(target=outreach_generate, args=(oid,), daemon=True).start()
-    return "%d üzenet készül…" % len(ids)
+    return _("%d üzenet készül…") % len(ids)

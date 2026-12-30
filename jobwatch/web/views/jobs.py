@@ -5,6 +5,7 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 
+from jobwatch.i18n import _
 from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.models import SOURCES_INFO, STATUS_LABEL, WORK_MODES
@@ -38,11 +39,11 @@ def why_chips(matched):
     """The terms that gave a posting its score, as chips (red: takes points off)."""
     hits = [h.strip() for h in (matched or "").split(", ") if h.strip()]
     if not hits:
-        return '<div class="why-hits"><span class="hit none">Nincs egyező kifejezés a pontozási címkéid közül</span></div>'
+        return _('<div class="why-hits"><span class="hit none">Nincs egyező kifejezés a pontozási címkéid közül</span></div>')
     out = []
     for h in hits:
         if h.startswith("◆"):
-            out.append('<span class="hit preset" title="Ez a keresési profil adta a pontot">%s%s</span>' % (ic("tune"), e(h[1:])))
+            out.append(_('<span class="hit preset" title="Ez a keresési profil adta a pontot">%s%s</span>') % (ic("tune"), e(h[1:])))
             continue
         loc = h.startswith("📍")
         if loc:
@@ -51,21 +52,21 @@ def why_chips(matched):
         pts = m.group(1) if m else ""
         term = h[:m.start()] if m else h
         neg = pts.startswith("-")
-        tip = "Helyszín" if loc else ("A címben szereplő, kevésbé kívánt kifejezés" if neg else "A címben vagy a leírásban szerepel")
+        tip = _("Helyszín") if loc else (_("A címben szereplő, kevésbé kívánt kifejezés") if neg else _("A címben vagy a leírásban szerepel"))
         out.append('<span class="hit %s" title="%s">%s%s%s</span>' % (
             "neg" if neg else "pos", e(tip), ic("location_on") if loc else "", e(term),
             ('<b class="pts">%s</b>' % e(pts if pts[:1] in "+-" else "+" + pts)) if pts else ""))
-    return '<div class="why-hits" aria-label="A pontszám okai">%s</div>' % "".join(out)
+    return _('<div class="why-hits" aria-label="A pontszám okai">%s</div>') % "".join(out)
 
 
 def pts_html(score, notify_min):
-    return '<span class="pts%s">%d pont</span>' % ("" if score >= notify_min else " low", score)
+    return _('<span class="pts%s">%d pont</span>') % ("" if score >= notify_min else " low", score)
 
 
 def date_line(r):
     if r["_posted_known"]:
-        return "Közzétéve: %s" % rel_day(r["_pdays"])
-    return "Begyűjtve: %s" % rel_day(r["_sdays"])
+        return _("Közzétéve: %s") % rel_day(r["_pdays"])
+    return _("Begyűjtve: %s") % rel_day(r["_sdays"])
 
 
 def job_row(r, cfg, logos, has_cv):
@@ -74,11 +75,11 @@ def job_row(r, cfg, logos, has_cv):
     where = [e(r["company"] or "?")]
     if loc and loc.lower() not in ("remote", "(remote)", "anywhere"):
         where.append(e(loc[:60]))
-    where.append(e(WORK_MODES.get(r.get("work_mode") or "unknown", "")))
-    state = [e(STATUS_LABEL.get(r["status"], r["status"])), e(date_line(r))]
+    where.append(e(_(WORK_MODES.get(r.get("work_mode") or "unknown", ""))))
+    state = [e(_(STATUS_LABEL.get(r["status"], r["status"]))), e(date_line(r))]
     if r["id"] in has_cv:
-        state.append("van dokumentum")
-    closed = ' <span class="tag bad">%s valószínűleg lezárt</span>' % ic("event_busy") if r["_closed"] else ""
+        state.append(_("van dokumentum"))
+    closed = _(' <span class="tag bad">%s valószínűleg lezárt</span>') % ic("event_busy") if r["_closed"] else ""
     return ('<article class="job st-%s%s" data-href="/job/%s">%s<div class="grow"><a class="jt" href="/job/%s">%s</a>'
             '<div class="sub">%s</div><div class="sub">%s%s</div></div>%s</article>') % (
         e(r["status"]), " stale" if r["_closed"] or r["_pdays"] > tuning.old_days else "", qid, logo_html(r["company"], logos), qid, e(r["title"]), " · ".join(where), " · ".join(state), closed,
@@ -182,52 +183,52 @@ def jobs_page(q):
         return "/?" + urllib.parse.urlencode({k: v for k, v in d.items() if v not in ("", None)})
 
     opts = lambda cur, items: "".join('<option value="%s"%s>%s</option>' % (
-        e(v), " selected" if v == cur else "", e(l)) for v, l in items)
+        e(v), " selected" if v == cur else "", e(_(l))) for v, l in items)
     tabs = "".join('<a href="%s"%s>%s <b>%d</b></a>' % (
-        e(link(status=k)), ' aria-current="true"' if k == status else "", l, counts[k]) for k, l in STATES)
-    state_opts = opts(status, [(k, "%s · %d találat" % (l, counts[k])) for k, l in STATES])
-    states = ('<div id="jw_states"><nav class="seg states" aria-label="Állapot">%s</nav>'
+        e(link(status=k)), ' aria-current="true"' if k == status else "", _(l), counts[k]) for k, l in STATES)
+    state_opts = opts(status, [(k, _("%s · %d találat") % (_(l), counts[k])) for k, l in STATES])
+    states = (_('<div id="jw_states"><nav class="seg states" aria-label="Állapot">%s</nav>'
               '<div class="states-select"><select class="select js-only" data-state-select aria-label="Állapot">%s</select>'
-              '<nav class="seg no-js-only" aria-label="Állapot">%s</nav></div></div>') % (tabs, state_opts, tabs)
+              '<nav class="seg no-js-only" aria-label="Állapot">%s</nav></div></div>')) % (tabs, state_opts, tabs)
 
     src_boxes = "".join('<label class="check"><input type="checkbox" class="checkbox" name="src_%s"%s> %s</label>' % (
-        k, " checked" if k in srcs else "", e(v[0])) for k, v in SOURCES_INFO.items() if k in present or k in srcs)
+        k, " checked" if k in srcs else "", e(_(v[0]))) for k, v in SOURCES_INFO.items() if k in present or k in srcs)
     hidden = '<input type="hidden" name="status" value="%s">' % e(status)
-    more = ('<details class="pop filter-pop"><summary class="btn">%s <span class="filter-label">Szűrők</span></summary><div class="pop-body">'
+    more = (_('<details class="pop filter-pop"><summary class="btn">%s <span class="filter-label">Szűrők</span></summary><div class="pop-body">'
             '<fieldset><legend><b>Források</b></legend><div class="checks">%s</div></fieldset>'
             '<div class="field"><label for="age">Időszak</label><select class="select" id="age" name="age">%s</select>'
             '<span class="help">A napok száma a közzétételtől számít; ha a forrás nem adja meg, a begyűjtés napjától.</span></div>'
             '<div class="bar"><a class="btn" href="%s">Ma begyűjtött</a><a class="btn" href="%s">Frissen közzétett (≤ %d nap)</a></div>'
             '<div class="field"><label for="min">Minimum pont</label><input class="input" type="number" id="min" name="min" value="%d"></div>'
-            '<button class="btn btn-primary">Szűrők alkalmazása</button></div></details>') % (
-        ic("tune"), src_boxes or '<span class="muted">Még nincs forrásadat.</span>', opts(age, AGES),
+            '<button class="btn btn-primary">Szűrők alkalmazása</button></div></details>')) % (
+        ic("tune"), src_boxes or _('<span class="muted">Még nincs forrásadat.</span>'), opts(age, AGES),
         e(link(age="0", sort="seen", status="active")), e(link(age=str(tuning.fresh_days), sort="posted", status="active")),
         tuning.fresh_days, mn)
-    toolbar = ('<form method="get" action="/" class="toolbar" id="jw_filter">%s'
+    toolbar = (_('<form method="get" action="/" class="toolbar" id="jw_filter">%s'
                '<input class="input" type="search" name="q" value="%s" placeholder="Pozíció, cég vagy helyszín" aria-label="Keresés">'
                '<select class="select" name="work" aria-label="Munkarend" data-autosubmit>%s</select>'
                '<select class="select" name="sort" aria-label="Rendezés" data-autosubmit>%s</select>'
-               '<button class="btn btn-primary">Keresés</button>%s</form>') % (
+               '<button class="btn btn-primary">Keresés</button>%s</form>')) % (
         hidden, e(text), opts(wf, WORK_FILTERS), opts(sort, SORTS), more)
 
     active = []   # the limits in force, each removable on its own
     if text:
         active.append(("„%s”" % text, link(q="")))
     if wf != "all":
-        active.append((dict(WORK_FILTERS).get(wf, wf), link(work="all")))
+        active.append((_(dict(WORK_FILTERS).get(wf, wf)), link(work="all")))
     for s in srcs:
-        active.append((SOURCES_INFO[s][0], link(source=",".join(x for x in srcs if x != s))))
+        active.append((_(SOURCES_INFO[s][0]), link(source=",".join(x for x in srcs if x != s))))
     if age != "all":
-        active.append((dict(AGES).get(age, age + " nap"), link(age="all")))
+        active.append((_(dict(AGES)[age]) if age in dict(AGES) else age + _(" nap"), link(age="all")))
     if mn != 0:
-        active.append(("legalább %d pont" % mn, link(min="0")))
+        active.append((_("legalább %d pont") % mn, link(min="0")))
     changed = bool(text or srcs or age != "all" or mn != cfg["min_score"] or wf != default_work or sort != "posted"
                    or status != "active")
-    found = ("%d megjelenítve · %d találat" % (len(rows), total)) if total > len(rows) else "%d találat" % total
+    found = (_("%d megjelenítve · %d találat") % (len(rows), total)) if total > len(rows) else _("%d találat") % total
     count = '<div id="jw_count" class="countline"><span class="muted" role="status">%s</span>%s%s%s</div>' % (
-        found, "".join('<a class="btn" href="%s" aria-label="Szűrő törlése: %s">%s ×</a>' % (e(u), e(l), e(l)) for l, u in active),
-        '<a class="btn btn-link" href="/?reset=1">Alaphelyzet</a>' if changed else "",
-        '<a class="btn btn-link" href="%s">Teljes kínálat</a>' % e(link(status="all", work="all", age="all", q="", source="", min="-999")))
+        found, "".join(_('<a class="btn" href="%s" aria-label="Szűrő törlése: %s">%s ×</a>') % (e(u), e(l), e(l)) for l, u in active),
+        _('<a class="btn btn-link" href="/?reset=1">Alaphelyzet</a>') if changed else "",
+        _('<a class="btn btn-link" href="%s">Teljes kínálat</a>') % e(link(status="all", work="all", age="all", q="", source="", min="-999")))
 
     logos = logo_files()
     cards, cur_bucket = [], None
@@ -239,30 +240,30 @@ def jobs_page(q):
                 cur_bucket = bk
         cards.append(job_row(r, cfg, logos, has_cv))
     if not any_job:
-        cards.append('<div class="empty"><p>Még nincs hirdetés. Állítsd be a forrásokat, majd indítsd az első frissítést.</p>'
+        cards.append(_('<div class="empty"><p>Még nincs hirdetés. Állítsd be a forrásokat, majd indítsd az első frissítést.</p>'
                      '<div class="bar" style="justify-content:center"><a class="btn" href="/settings#search">Források beállítása</a>'
-                     '<form method="post" action="/run"><button class="btn btn-primary">Első frissítés</button></form></div></div>')
+                     '<form method="post" action="/run"><button class="btn btn-primary">Első frissítés</button></form></div></div>'))
     elif not cards:
-        cards.append('<div class="empty"><p>Nincs a szűrésnek megfelelő hirdetés.</p>'
-                     '<a class="btn" href="/?status=all&amp;work=all&amp;min=-999">Szűrők törlése</a></div>')
+        cards.append(_('<div class="empty"><p>Nincs a szűrésnek megfelelő hirdetés.</p>'
+                     '<a class="btn" href="/?status=all&amp;work=all&amp;min=-999">Szűrők törlése</a></div>'))
     pager = ""
     if pages > 1:
-        pager = '<nav class="pager" aria-label="Lapozás">%s<span class="muted">%d / %d. oldal</span>%s</nav>' % (
-            '<a class="btn" href="%s">← Előző</a>' % e(link(p=pno - 1)) if pno > 1 else "<span></span>", pno, pages,
-            '<a class="btn" href="%s">Következő →</a>' % e(link(p=pno + 1)) if pno < pages else "<span></span>")
+        pager = _('<nav class="pager" aria-label="Lapozás">%s<span class="muted">%d / %d. oldal</span>%s</nav>') % (
+            _('<a class="btn" href="%s">← Előző</a>') % e(link(p=pno - 1)) if pno > 1 else "<span></span>", pno, pages,
+            _('<a class="btn" href="%s">Következő →</a>') % e(link(p=pno + 1)) if pno < pages else "<span></span>")
     busy = bool(STATE.get("progress") or STATE.get("enrich") or STATE["running"])
-    actions = ('<form method="post" action="/add-job" class="field"><label for="add_url">Hirdetés hozzáadása hivatkozással</label>'
+    actions = (_('<form method="post" action="/add-job" class="field"><label for="add_url">Hirdetés hozzáadása hivatkozással</label>'
                '<input class="input" type="url" id="add_url" name="url" required placeholder="https://…">'
                '<button class="btn btn-primary" style="margin-top:8px">Hozzáadás</button></form>'
                '<form method="post" action="/mark-all-seen" data-confirm="Minden új hirdetés olvasottnak jelölése (%d db)? '
                'A szűrésen kívüli állásokra is vonatkozik." data-ok="Megjelölés">'
-               '<button class="btn">Összes új megjelölése olvasottként</button></form><hr>') % new_total
-    body = ('%s<div class="tools">%s%s%s</div><div class="jobs-deck" id="jobs_deck">'
+               '<button class="btn">Összes új megjelölése olvasottként</button></form><hr>')) % new_total
+    body = (_('%s<div class="tools">%s%s%s</div><div class="jobs-deck" id="jobs_deck">'
             '<section class="job-list" aria-label="Állások"><div id="job_list">%s</div>%s</section>'
             '<article class="panel job-detail" id="job_detail" aria-live="off" hidden></article></div>'
-            '<div id="jw_live" class="sr-only" aria-live="polite"></div>%s%s') % (
+            '<div id="jw_live" class="sr-only" aria-live="polite"></div>%s%s')) % (
         progress_html(), states, toolbar, count, "".join(cards), pager, script("posting-preview"), script("jobs"))
-    return page("Állások", body, q.get("msg", ""), refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds, menu=refresh_menu(actions, "Műveletek"))
+    return page(_("Állások"), body, q.get("msg", ""), refresh=tuning.busy_refresh_seconds if busy else tuning.refresh_seconds, menu=refresh_menu(actions, _("Műveletek")))
 
 
 def job_detail_html(jid, back="/", modal=False, mark=True):
@@ -275,10 +276,10 @@ def job_detail_html(jid, back="/", modal=False, mark=True):
             JobRepository(con).set_status(jid, "seen", by="opened the details")   # opened: seen (remembered)
             r = con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
         has_cv = bool(r and con.execute("SELECT 1 FROM cvs WHERE job_id=? AND status='done'", (jid,)).fetchone())
-    close = '<button type="button" class="btn back" data-back>← Lista</button>' if modal else ""
+    close = _('<button type="button" class="btn back" data-back>← Lista</button>') if modal else ""
     if not r:
-        return None, '<div class="jd">%s<p class="empty">Ez a hirdetés már nincs a listában.</p>%s</div>' % (
-            close, "" if modal else '<a class="btn" href="/">Állások</a>')
+        return None, _('<div class="jd">%s<p class="empty">Ez a hirdetés már nincs a listában.</p>%s</div>') % (
+            close, "" if modal else _('<a class="btn" href="/">Állások</a>'))
     r = dict(r)
     with config_store.lock:
         cfg = config_store.load()
@@ -294,22 +295,22 @@ def job_detail_html(jid, back="/", modal=False, mark=True):
             on_label if current else label)
 
     acts = ('<form method="post" action="/job/%s" class="jd-status">%s%s%s%s</form>') % (
-        qid, nxt, act("saved", ic("star") + " Mentés", "Mentés törlése", True),
-        act("applied", ic("check_circle") + " Jelentkeztem", "Vissza az aktívakhoz"),
-        act("hidden", ic("visibility_off") + " Elrejtés", "Vissza az aktívakhoz"))
+        qid, nxt, act("saved", ic("star") + _(" Mentés"), _("Mentés törlése"), True),
+        act("applied", ic("check_circle") + _(" Jelentkeztem"), _("Vissza az aktívakhoz")),
+        act("hidden", ic("visibility_off") + _(" Elrejtés"), _("Vissza az aktívakhoz")))
     posted = parse_dt(r["posted"])
-    also = ", ".join(SOURCES_INFO.get(x, (x,))[0] for x in (r.get("also_sources") or "").split(",") if x)
-    source = SOURCES_INFO.get(r["source"], (r["source"],))[0]
+    also = ", ".join(_(SOURCES_INFO.get(x, (x,))[0]) for x in (r.get("also_sources") or "").split(",") if x)
+    source = _(SOURCES_INFO.get(r["source"], (r["source"],))[0])
     facts = "".join("<li>%s</li>" % x for x in (
-        "Közzétéve: %s" % e(posted.astimezone().strftime("%Y-%m-%d")) if posted else "A közzététel dátuma ismeretlen",
-        "Begyűjtve: %s" % e(fmt_dt(r["first_seen"])),
-        "Forrás: %s" % e(source), "Itt is megjelent: %s" % e(also) if also else "") if x)
+        _("Közzétéve: %s") % e(posted.astimezone().strftime("%Y-%m-%d")) if posted else _("A közzététel dátuma ismeretlen"),
+        _("Begyűjtve: %s") % e(fmt_dt(r["first_seen"])),
+        _("Forrás: %s") % e(source), _("Itt is megjelent: %s") % e(also) if also else "") if x)
     marks = "".join('<button class="btn" name="status" value="%s">%s</button>' % (v, l)
-                    for v, l in (("seen", "Megnézettnek jelölés"), ("new", "Újnak jelölés")) if v != status)
+                    for v, l in (("seen", _("Megnézettnek jelölés")), ("new", _("Újnak jelölés"))) if v != status)
     text = r["desc_html"] or clean_posting_html(r["description"] or "")
     loading = not r["desc_html"]
     heading = "h2" if modal else "h1"
-    body = ('<div class="jd" data-job="/job/%s" data-status="%s">%s'
+    body = (_('<div class="jd" data-job="/job/%s" data-status="%s">%s'
             '<div><p class="muted">%s · %s</p><%s id="jd-title" tabindex="-1">%s</%s>'
             '<p class="muted">%s · %s · %s</p></div>'
             '<div class="jd-acts">%s<a class="btn" href="/open/%s" target="_blank" rel="noopener noreferrer">Eredeti hirdetés %s</a></div>'
@@ -319,25 +320,25 @@ def job_detail_html(jid, back="/", modal=False, mark=True):
             '<div class="jd-acts"><a class="btn" href="/cv/%s">%s</a><a class="btn" href="/interviews?job=%s#add">%s Interjú hozzáadása</a></div>'
             '%s<details class="fold"%s><summary>Munkarend</summary>%s</details>'
             '<details class="fold"><summary>Hirdetés adatai</summary><ul class="plain-list">%s</ul>'
-            '<form method="post" action="/job/%s" class="bar">%s%s</form></details>%s%s</div>') % (
+            '<form method="post" action="/job/%s" class="bar">%s%s</form></details>%s%s</div>')) % (
         qid, e(status), close,
-        e(r["company"] or "?"), e(STATUS_LABEL.get(status, status)), heading, e(r["title"]), heading,
-        e(r["location"][:80] if r["location"] else "Helyszín nincs megadva"),
-        e(WORK_MODES.get(r.get("work_mode") or "unknown", "")), e(source),
+        e(r["company"] or "?"), e(_(STATUS_LABEL.get(status, status))), heading, e(r["title"]), heading,
+        e(r["location"][:80] if r["location"] else _("Helyszín nincs megadva")),
+        e(_(WORK_MODES.get(r.get("work_mode") or "unknown", ""))), e(source),
         acts, qid, ic("open_in_new"), sc, why_chips(r["matched"]),
-        "A teljes hirdetés betöltése az oldaláról…" if loading else "A hirdetés saját oldaláról.",
+        _("A teljes hirdetés betöltése az oldaláról…") if loading else _("A hirdetés saját oldaláról."),
         ' data-preview="/job/%s/preview"' % qid if loading else "",
-        text or '<p class="muted">Ehhez a hirdetéshez még nincs tárolt szöveg.</p>',
-        qid, "Dokumentumok →" if has_cv else "Önéletrajz készítése →", qid, ic("event"),
+        text or _('<p class="muted">Ehhez a hirdetéshez még nincs tárolt szöveg.</p>'),
+        qid, _("Dokumentumok →") if has_cv else _("Önéletrajz készítése →"), qid, ic("event"),
         mode_quick(r), "", mode_picker(r),
         facts, qid, nxt, marks,
         history_html(jid, r["dupkey"]),
-        "" if modal else '<a class="btn" href="%s">%s Vissza a listához</a>' % (e(back), ic("arrow_back")))
+        "" if modal else _('<a class="btn" href="%s">%s Vissza a listához</a>') % (e(back), ic("arrow_back")))
     return r["title"], body
 
 
 def job_page(jid, back="/", flash=""):
     """The posting's own page (opened in a new tab, or from a link)."""
     title, body = job_detail_html(jid, back)
-    return page((title or "Nincs ilyen hirdetés")[:60], '<div class="panel">%s</div>' % body + script("posting-preview")
+    return page((title or _("Nincs ilyen hirdetés"))[:60], '<div class="panel">%s</div>' % body + script("posting-preview")
                 + "<script>jdLoadPreview(document)</script>", flash, heading="")

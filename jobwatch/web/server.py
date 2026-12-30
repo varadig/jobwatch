@@ -9,6 +9,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from jobwatch.i18n import _, language, pick_language, set_language
 from jobwatch import llm
 from jobwatch.config import config_store
 from jobwatch.db import database
@@ -83,6 +84,7 @@ class Handler(BaseHTTPRequestHandler):
         self._handle("POST")
 
     def _handle(self, method):
+        set_language(pick_language(self.headers))
         req = Request(method, self.path, self.headers, self.rfile.read)
         REQ.path = req.path   # the active tab in the page header
         if not (ROUTER.is_public(method, req.path) or auth_ok(self.headers.get("Authorization"), AUTH_PASSWORD)):
@@ -99,13 +101,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def damaged_page(error):
-    copies = "".join("<li><code>%s</code></li>" % e(os.path.basename(p)) for p in backups()) or "<li>nincs</li>"
-    return ("<!doctype html><html lang=hu><meta charset=utf-8><title>jobwatch: sérült adatbázis</title>"
+    copies = "".join("<li><code>%s</code></li>" % e(os.path.basename(p)) for p in backups()) or _("<li>nincs</li>")
+    return (_("<!doctype html><html lang=%s><meta charset=utf-8><title>jobwatch: sérült adatbázis</title>"
             "<h1>Sérült az adatbázis</h1><p>A jobwatch nem dolgozik vele tovább: <code>%s</code></p>"
             "<p>Adatbázis: <code>%s</code></p><p>Mentések itt: <code>%s</code>:</p><ul>%s</ul>"
             "<p>Visszaállítás: állítsd le a jobwatch-ot, tedd félre a <code>jobs.db</code>, <code>jobs.db-wal</code> és <code>jobs.db-shm</code> "
-            "fájlt, másold egy mentést <code>jobs.db</code> néven, majd indítsd újra.</p>"
-            % (e(str(error)), e(database.path), e(backup_dir()), copies))
+            "fájlt, másold egy mentést <code>jobs.db</code> néven, majd indítsd újra.</p>")
+            % (language(), e(str(error)), e(database.path), e(backup_dir()), copies))
 
 
 class DamagedHandler(Handler):
@@ -113,6 +115,7 @@ class DamagedHandler(Handler):
     error = None
 
     def _handle(self, method):
+        set_language(pick_language(self.headers))
         if auth_ok(self.headers.get("Authorization"), AUTH_PASSWORD):
             status, body = 503, damaged_page(self.error).encode("utf-8")
         else:

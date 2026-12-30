@@ -27,7 +27,7 @@ var note = document.getElementById("savebar_note"), note0 = note.textContent;
 function update() {
   var d = dirty();
   if (!d.length) { note.textContent = note0; return; }
-  note.textContent = "Mentetlen módosítások: " + d.map(title).join(", ") +
+  note.textContent = T("Mentetlen módosítások: ") + d.map(title).join(", ") +
     (d.some(function (x) { return SEARCH.indexOf(x) >= 0; }) ? ". A keresés változott: mentéskor a talált hirdetések törlődnek, és újra keresünk." : ".");
 }
 form.addEventListener("input", update); form.addEventListener("change", update); document.addEventListener("chips", update);
@@ -35,7 +35,7 @@ form.addEventListener("submit", function () { leaving = true; });
 window.addEventListener("beforeunload", function (ev) { if (!leaving && dirty().length) { ev.preventDefault(); ev.returnValue = ""; } });
 function ask(onSave, onDiscard, saveLabel, discardLabel) {
   var d = dirty();
-  document.getElementById("leave_what").textContent = "Módosítottad: " + d.map(title).join(", ") + ".";
+  document.getElementById("leave_what").textContent = T("Módosítottad: ") + d.map(title).join(", ") + ".";
   document.getElementById("leave_search").hidden = !d.some(function (x) { return SEARCH.indexOf(x) >= 0; });
   document.getElementById("leave_save").textContent = saveLabel;
   document.getElementById("leave_discard").textContent = discardLabel;
@@ -54,7 +54,7 @@ document.addEventListener("click", function (ev) {
   ev.preventDefault();
   ask(function () { document.getElementById("settings_next").value = a.pathname + a.search;
                     form.requestSubmit(document.getElementById("settings_save")); },
-      function () { location.href = a.href; }, "Mentés és tovább", "Nem mentem");
+      function () { location.href = a.href; }, T("Mentés és tovább"), T("Nem mentem"));
 }, true);
 document.querySelectorAll("form").forEach(function (f) {
   if (f === form || f.method === "dialog") return;
@@ -64,13 +64,13 @@ document.querySelectorAll("form").forEach(function (f) {
     var sub = ev.submitter;
     ask(function () { document.getElementById("settings_next").value = "/settings";
                       form.requestSubmit(document.getElementById("settings_save")); },
-        function () { leaving = true; f.requestSubmit(sub || undefined); }, "Mentés (maradok)", "Folytatás mentés nélkül");
+        function () { leaving = true; f.requestSubmit(sub || undefined); }, T("Mentés (maradok)"), T("Folytatás mentés nélkül"));
   });
 });
 // discard: the saved values again
 document.getElementById("settings_reset").onclick = function () {
   if (!dirty().length) return;
-  window.jwConfirm("Elveted a mentetlen módosításokat?", "", "Elvetés", function () { leaving = true; location.reload(); }, true);
+  window.jwConfirm(T("Elveted a mentetlen módosításokat?"), "", T("Elvetés"), function () { leaving = true; location.reload(); }, true);
 };
 // one group at a time, picked by the address (#notify …); while searching, every matching group shows
 var layout = document.querySelector(".ui-layout"), find = document.querySelector("input[data-search]");

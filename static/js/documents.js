@@ -18,7 +18,7 @@ document.addEventListener("submit", function (ev) {
   if (!bad) return;
   ev.preventDefault();
   ev.stopImmediatePropagation();
-  window.jwToast("Hibás JSON, nem mentettük: " + bad.labels[0].textContent);
+  window.jwToast(T("Hibás JSON, nem mentettük: ") + bad.labels[0].textContent);
   bad.focus();
 }, true);
 })();

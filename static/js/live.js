@@ -34,7 +34,7 @@ function showOffer() {
   offer = document.createElement("button");
   offer.type = "button";
   offer.className = "btn btn-primary jw-new";
-  offer.textContent = "Új tartalom érkezett – betöltés";
+  offer.textContent = T("Új tartalom érkezett – betöltés");
   offer.addEventListener("click", load);
   document.body.appendChild(offer);
 }
@@ -77,7 +77,7 @@ document.addEventListener("submit", function (ev) {
     say(new URL(r.url).searchParams.get("msg"));
     document.body.dataset.poll = 3;
     schedule(1);
-  }).catch(function () { say("Nem sikerült elindítani a frissítést."); });
+  }).catch(function () { say(T("Nem sikerült elindítani a frissítést.")); });
 });
 schedule(+document.body.dataset.poll);
 })();

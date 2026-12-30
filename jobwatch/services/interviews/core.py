@@ -4,6 +4,7 @@ import secrets
 import threading
 from datetime import datetime, timedelta
 
+from jobwatch.i18n import _
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
@@ -184,15 +185,15 @@ HU_DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "v
 
 def fmt_iv_when(r):
     st = iv_start(r)
-    return "%s (%s), %s" % (st.strftime("%Y-%m-%d"), HU_DAYS[st.weekday()], st.strftime("%H:%M")) if st else "nincs időpont"
+    return "%s (%s), %s" % (st.strftime("%Y-%m-%d"), _(HU_DAYS[st.weekday()]), st.strftime("%H:%M")) if st else _("nincs időpont")
 
 
 def rel_when(st, now=None):
     now = now or datetime.now().astimezone()
     days = (st.date() - now.date()).days
     if st < now:
-        return "elmúlt"
+        return _("elmúlt")
     if days == 0:
         mins = int((st - now).total_seconds() // 60)
-        return "%d perc múlva" % mins if mins < 60 else "ma"
-    return "holnap" if days == 1 else "%d nap múlva" % days
+        return _("%d perc múlva") % mins if mins < 60 else _("ma")
+    return _("holnap") if days == 1 else _("%d nap múlva") % days

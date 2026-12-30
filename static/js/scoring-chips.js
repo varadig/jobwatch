@@ -15,9 +15,9 @@ document.querySelectorAll("textarea.chips-src").forEach(function (ta) {
   var items = ta.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
   var box = document.createElement("div"), inp = document.createElement("input");
   box.className = "chips"; box.setAttribute("role", "list");
-  inp.type = "text"; inp.id = ta.id + "_in"; inp.placeholder = "Új címke… (Enter)"; inp.autocomplete = "off";
+  inp.type = "text"; inp.id = ta.id + "_in"; inp.placeholder = T("Új címke… (Enter)"); inp.autocomplete = "off";
   var lab = document.querySelector('label[for="' + ta.id + '"]');
-  if (lab) { lab.htmlFor = inp.id; inp.setAttribute("aria-label", "Hozzáadás: " + lab.textContent); }
+  if (lab) { lab.htmlFor = inp.id; inp.setAttribute("aria-label", T("Hozzáadás: ") + lab.textContent); }
   ta.hidden = true; ta.after(box);
   function sync(focus) {
     ta.value = items.join("\n"); render();
@@ -37,12 +37,12 @@ document.querySelectorAll("textarea.chips-src").forEach(function (ta) {
       if (k !== "must") c.append(b);   // required keywords carry no points
       c.append(document.createTextNode(t));
       if (ordered) {
-        if (i > 0) c.append(button(t + " előrébb", "‹", function () {
+        if (i > 0) c.append(button(t + T(" előrébb"), "‹", function () {
           items.splice(i - 1, 0, items.splice(i, 1)[0]); sync(".chip:nth-child(" + i + ") button"); }));
-        if (i < items.length - 1) c.append(button(t + " hátrébb", "›", function () {
+        if (i < items.length - 1) c.append(button(t + T(" hátrébb"), "›", function () {
           items.splice(i + 1, 0, items.splice(i, 1)[0]); sync(".chip:nth-child(" + (i + 2) + ") button:last-of-type"); }));
       }
-      c.append(button(t + " eltávolítása", "×", function () { items.splice(i, 1); sync("input"); }));
+      c.append(button(t + T(" eltávolítása"), "×", function () { items.splice(i, 1); sync("input"); }));
       c.addEventListener("dragstart", function (ev) { drag = i; c.classList.add("dragging"); ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", t); });
       c.addEventListener("dragend", function () { drag = null; c.classList.remove("dragging"); });
       c.addEventListener("dragover", function (ev) { if (drag !== null) { ev.preventDefault(); c.classList.add("over"); } });
@@ -83,8 +83,8 @@ function calc() {
     lines(k).forEach(function (c, i) { var a = hit(alts(c), t); if (a) { var p = pts(k, i); s += p; parts.push(a + " " + fmt(p)); } });
   });
   var min = num("min_score", 4), note = num("notify_min_score", 7);
-  out.textContent = (parts.length ? parts.join(", ") : "nincs egyezés") + "  =  " + s + " pont (csak a cím) · " +
-    (s >= note ? "listázva és értesítünk" : s >= min ? "listázva" : "rejtve; a leírás még adhat +" + P.desc.t[0] + "…+4 pontot");
+  out.textContent = (parts.length ? parts.join(", ") : T("nincs egyezés")) + "  =  " + s + T(" pont (csak a cím) · ") +
+    (s >= note ? "listázva és értesítünk" : s >= min ? "listázva" : T("rejtve; a leírás még adhat +") + P.desc.t[0] + T("…+4 pontot"));
 }
 tr.addEventListener("input", calc); document.addEventListener("chips", calc);
 document.querySelectorAll("#min_score,#notify_min_score").forEach(function (el) { el.addEventListener("input", calc); });

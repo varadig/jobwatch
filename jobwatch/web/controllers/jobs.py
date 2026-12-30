@@ -3,6 +3,7 @@ import threading
 import time
 import urllib.parse
 
+from jobwatch.i18n import _
 from jobwatch.config import config_store
 from jobwatch.db import database
 from jobwatch.models import FETCHED_SOURCES, STATUS_LABEL
@@ -125,9 +126,9 @@ class JobsController(Controller):
         f = req.form
         only, cids = run_selection(f)
         if only is None and not cids and not f.get("all") and ("one" in f or "selected" in f):
-            return Response.redirect("/sources", "Jelölj ki legalább egy forrást a frissítéshez.")
+            return Response.redirect("/sources", _("Jelölj ki legalább egy forrást a frissítéshez."))
         if STATE["running"]:
-            return Response.redirect(req.back(), "Már fut egy frissítés; próbáld újra, ha befejeződött.")
+            return Response.redirect(req.back(), _("Már fut egy frissítés; próbáld újra, ha befejeződött."))
         threading.Thread(target=refresher.run, kwargs={"force": True, "only": only, "custom_ids": cids}, daemon=True).start()
         time.sleep(0.3)   # so the page shows it running
         return Response.redirect(req.back())
@@ -136,7 +137,7 @@ class JobsController(Controller):
         reset_job_cache()
         if req.form.get("refetch"):
             threading.Thread(target=refresher.run, kwargs={"force": True}, daemon=True).start()
-            msg = "A gyorsítótár ürítve, az új keresés elindult: a lista néhány percen belül újra feltöltődik."
+            msg = _("A gyorsítótár ürítve, az új keresés elindult: a lista néhány percen belül újra feltöltődik.")
         else:
-            msg = "A gyorsítótár ürítve. Az „Összes forrás frissítése” indítja az új keresést."
-        return Response.redirect(with_msg(req.back(), msg + " Amelyik állásra készült önéletrajz, megmarad „Jelentkeztem” állapotban."))
+            msg = _("A gyorsítótár ürítve. Az „Összes forrás frissítése” indítja az új keresést.")
+        return Response.redirect(with_msg(req.back(), msg + _(" Amelyik állásra készült önéletrajz, megmarad „Jelentkeztem” állapotban.")))

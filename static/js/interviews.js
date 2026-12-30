@@ -54,7 +54,7 @@ function open(href) {
       if (narrow.matches) pane.scrollIntoView({block: "start"});
     }).catch(function () { location.href = href; });
   }
-  if (dirty) window.jwConfirm("A szerkesztett interjúban mentetlen módosítás van. Elveted?", "", "Elvetés", go, true);
+  if (dirty) window.jwConfirm(T("A szerkesztett interjúban mentetlen módosítás van. Elveted?"), "", T("Elvetés"), go, true);
   else go();
 }
 function setList(which) {
@@ -98,17 +98,17 @@ pane.addEventListener("submit", function (ev) {
   }).catch(function () {
     f.jwSent = false;
     f.querySelectorAll("button").forEach(function (b) { b.disabled = false; });
-    window.jwToast("Nem sikerült menteni, próbáld újra.");
+    window.jwToast(T("Nem sikerült menteni, próbáld újra."));
   });
 });
 document.addEventListener("click", function (ev) {
   var b = ev.target.closest("[data-copy-feed]");
   if (!b) return;
   var input = document.getElementById("iv_feed");
-  function done() { b.textContent = "✓ Másolva"; setTimeout(function () { b.textContent = "Naptárhivatkozás másolása"; }, 1800); }
+  function done() { b.textContent = T("✓ Másolva"); setTimeout(function () { b.textContent = T("Naptárhivatkozás másolása"); }, 1800); }
   function old() {
     input.type = "text"; input.select();
-    try { if (document.execCommand("copy")) done(); else window.jwToast("Nyomj Ctrl+C-t a másoláshoz."); } catch (x) {}
+    try { if (document.execCommand("copy")) done(); else window.jwToast(T("Nyomj Ctrl+C-t a másoláshoz.")); } catch (x) {}
   }
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(input.value).then(done, old); else old();
 });

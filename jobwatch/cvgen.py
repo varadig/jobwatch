@@ -6,6 +6,7 @@ import os
 import re
 
 from jobwatch.domain.cvparse import parse_profile
+from jobwatch.i18n import _
 from jobwatch.llm import LlmError
 from jobwatch.tuning import tuning
 
@@ -231,7 +232,7 @@ def jobs_from_email(llm, subject, sender, text, links):
     link_lines = "\n".join("[%d] %s -> %s" % (i, t[:120], u) for i, (t, u) in enumerate(links[:150]))
     user = "<email>\nFrom: %s\nSubject: %s\n\n%s\n</email>\n\n<links>\n%s\n</links>" % (sender, subject, text[:15000], link_lines)
     data = llm.json(purpose="job alert e-mail", system=MAIL_JOBS_SYSTEM, user=user, schema=MAIL_JOBS_SCHEMA, effort="low").data
-    known = {u for _, u in links}
+    known = {u for _name, u in links}
     out = []
     for j in data.get("jobs", []):
         if j.get("title") and (not j.get("url") or j["url"] in known):  # never a link the e-mail does not have
@@ -651,16 +652,16 @@ def profile_from_text(llm, text):
     """Profile JSON (dict) from the CV text. Same structure as DEFAULT_PROFILE."""
     text = (text or "").strip()
     if not text:
-        raise CVError("Nincs önéletrajz-szöveg.")
+        raise CVError(_("Nincs önéletrajz-szöveg."))
     if len(text) > MAX_CV_CHARS:
-        raise CVError("Az önéletrajz szövege túl hosszú (legfeljebb %d karakter)." % MAX_CV_CHARS)
+        raise CVError(_("Az önéletrajz szövege túl hosszú (legfeljebb %d karakter).") % MAX_CV_CHARS)
     if not llm:
         data = parse_profile(text)
         if not data["name"] or not data["experience"]:
-            raise CVError("A szövegben nem találtunk nevet vagy munkatapasztalatot.")
+            raise CVError(_("A szövegben nem találtunk nevet vagy munkatapasztalatot."))
         return data
     data = llm.json(purpose="CV profile import", system=PROFILE_SYSTEM, user="<cv>\n%s\n</cv>" % text, schema=PROFILE_SCHEMA, effort="medium",
                     timeout=300.0, max_tokens=12000).data
     if not data.get("name") or not data.get("experience"):
-        raise CVError("Az önéletrajzból nem sikerült kinyerni a nevet vagy a munkatapasztalatot.")
+        raise CVError(_("Az önéletrajzból nem sikerült kinyerni a nevet vagy a munkatapasztalatot."))
     return data
