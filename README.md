@@ -4,7 +4,38 @@ A self-hosted job watcher. It collects job postings from several sources, scores
 keywords, sends a push or e-mail when a strong match appears, and can generate a CV and cover letter
 tailored to a posting with the Claude API. The web interface is in Hungarian and uses daisyUI.
 
-![jobwatch screenshot: the job list with scores, filters and the English interface](docs/screenshot.png)
+## Preview of the new Hungarian interface
+
+These demos use sample data from the development version. The current main branch still has the English interface.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/tour-dark.gif">
+    <img src="docs/tour.gif" width="100%" alt="Filter jobs, review a match, save it and check upcoming interviews">
+  </picture>
+</p>
+
+**Desktop** · [Light](docs/tour.gif) · [Dark](docs/tour-dark.gif) &nbsp; **Mobile** · [Light](docs/mobile-tour.gif) · [Dark](docs/mobile-tour-dark.gif)
+
+| Ranked jobs | Filters | Posting details | Interviews |
+| :---: | :---: | :---: | :---: |
+| [![Ranked jobs](docs/jobs.png)](docs/jobs.png) | [![Source and date filters](docs/filters.png)](docs/filters.png) | [![Match details](docs/detail.png)](docs/detail.png) | [![Interview schedule](docs/interviews.png)](docs/interviews.png) |
+
+<details>
+<summary><strong>Mobile tour and screenshots</strong></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/mobile-tour-dark.gif">
+    <img src="docs/mobile-tour.gif" width="320" alt="Browse jobs, save a posting and check interviews on a phone">
+  </picture>
+</p>
+
+| Job list | Posting details | Interviews |
+| :---: | :---: | :---: |
+| [![Mobile job list](docs/mobile-jobs.png)](docs/mobile-jobs.png) | [![Mobile posting in dark mode](docs/mobile-detail.png)](docs/mobile-detail.png) | [![Mobile interview schedule](docs/mobile-interviews.png)](docs/mobile-interviews.png) |
+
+</details>
 
 It is built on the Python standard library. CV PDFs need `reportlab`.
 
@@ -108,7 +139,14 @@ Environment variables (all optional):
 | `ANTHROPIC_API_KEY` | empty | the Claude API key, if not set in Settings |
 | `JOBWATCH_PASSWORD` | empty | if set, every page needs HTTP Basic auth with this password |
 
-The first CV generation needs an Anthropic API key. Without one the rest of the app works.
+The first CV generation needs an AI model: a DeepSeek or Anthropic API key, or a Claude subscription. Without one
+the rest of the app works.
+
+**Claude subscription instead of an API key:** install Claude Code on the machine that runs jobwatch, log in with
+`claude auth login`, then set Settings → AI → “Claude is paid by: Subscription” and “Answers first: Claude”. On a
+server without a browser, create a token with `claude setup-token` and set it as `CLAUDE_CODE_OAUTH_TOKEN` for the
+service. If the program is not on the service's `PATH`, name it in `JOBWATCH_CLAUDE_BIN`. It is for your own use
+only, so the hosted multi-user mode does not offer it.
 
 ## Hosting a demo instance (Docker, Fly.io)
 

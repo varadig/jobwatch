@@ -4,23 +4,127 @@ import re
 from jobwatch import cvgen
 from jobwatch.config import config_store
 from jobwatch.db import database
+from jobwatch.llm import llm_for
 from jobwatch.services.outreach import ROLE_UNREAD, outreach_role_label
 from jobwatch.util.text import e, safe_url
 from jobwatch.util.timeutil import fmt_dt
 from jobwatch.web.components import ic, page, script
 
-OUTREACH_CSS = ""  # the styles are in CSS (shared ui-* blocks + rc-* for this page)
+CHANNELS = {"linkedin_note": "LinkedIn kapcsolódási kérés", "linkedin_message": "LinkedIn-üzenet / InMail",
+            "linkedin_intro": "LinkedIn: bemutatás kérése közös ismerőstől", "email": "E-mail"}
 
 
-OUTREACH_JS = script("outreach")
-
-
-OUTREACH_FORM_JS = script("outreach-form")
+def channel_label(k):
+    return CHANNELS.get(k) or cvgen.OUTREACH_CHANNELS.get(k, ("?",))[0]
 
 
 def outreach_initials(name):
     parts = [p for p in re.split(r"\s+", name or "") if p]
     return e("".join(p[0] for p in parts[:2]).upper() or "?")
+
+
+def compose_form(job_opts, ch_opts, ai):
+    return ('<form method="post" action="/outreach/generate" class="col" id="compose" data-once>'
+            '<h3>1. Kinek írsz?</h3><div class="form">'
+            '<div class="field wide"><label for="r_contact">LinkedIn-profil hivatkozása vagy e-mail-cím</label>'
+            '<input class="input" id="r_contact" placeholder="https://www.linkedin.com/in/…" autocomplete="off">'
+            '<span class="help">LinkedIn-hivatkozás beillesztésekor a név és a beosztás magától kitöltődik.</span></div>'
+            '<div class="field"><label for="r_name">Név</label><input class="input" id="r_name" placeholder="Kovács Anna" autocomplete="off"></div>'
+            '<div class="field"><label for="r_title">Beosztás és cég</label><input class="input" id="r_title" placeholder="Talent Acquisition @ Supercell" autocomplete="off"></div>'
+            '<div class="field wide"><label for="r_role">Milyen pozícióra keres? (nem kötelező)</label>'
+            '<input class="input" id="r_role" placeholder="LinkedIn-álláshivatkozás, más álláshirdetés vagy néhány szó" autocomplete="off">'
+            '<span class="help">Így a megkeresés az adott pozícióról szól. A LinkedIn-hirdetés „Ismerd meg a toborzócsapatot” doboza megmutatja, ki keres rá.</span></div>'
+            '<div class="field"><label for="r_kind">A toborzó típusa</label><select class="select" id="r_kind"><option value="">A beosztás alapján</option>'
+            '<option value="inhouse">Belső: a saját cégébe keres</option><option value="agency">Ügynökség: ügyfeleknek keres</option></select></div>'
+            '<div style="align-self:end"><button type="button" class="btn" id="r_add">Hozzáadás a listához</button></div></div>'
+            '<input type="hidden" id="r_about"><p class="muted" id="rhint" role="status" aria-live="polite"></p>'
+            '<div id="rlist" class="col"></div><input type="hidden" name="recruiters_json" id="rjson" value="[]">'
+            '<h3>2. Az üzenet</h3><div class="form">'
+            '<div class="field"><label for="channel">Csatorna</label><select class="select" name="channel" id="channel">%s</select></div>'
+            '<div class="field"><label for="language">Nyelv</label><select class="select" name="language" id="language">'
+            '<option value="auto">Automatikus</option><option value="en">Angol</option><option value="hu">Magyar</option>'
+            '<option value="de">Német</option></select></div>'
+            '<div class="field wide"><label for="job_id">Közös kapcsolódó állás</label><select class="select" name="job_id" id="job_id">%s</select></div></div>'
+            '<details class="fold" id="rmore"><summary>Haladó beállítások</summary><div class="form">'
+            '<div class="field wide" id="viawrap"><label for="via">Közös ismerős, aki bemutat</label>'
+            '<input class="input" name="via" id="via" placeholder="Nagy Péter | együtt dolgoztunk 2015–2017 között" autocomplete="off">'
+            '<span class="help">A toborzó LinkedIn-profilján a „közös ismerősök” mutatja, ki ismer mindkettőtöket.</span></div>'
+            '<div class="field wide"><label for="note">Megjegyzés az AI-nak</label><input class="input" name="note" id="note" '
+            'placeholder="pl. a LinkedIn a Product Designer pozícióhoz ajánlotta" autocomplete="off"></div></div></details>'
+            '<div class="bar"><button class="btn btn-primary" id="rgo">Üzenetek megírása</button><span class="muted">%s</span></div></form>') % (
+        ch_opts, job_opts, "Üzenetenként kb. 1–3 cent. Az elérhetőségeidet nem küldjük el az API-nak." if ai else
+        "Ingyenes, AI nélkül (sablonból).")
+
+
+def copy_field(oid, name, label, value, editable, rows=0, extra=""):
+    ro = "" if editable else " readonly"
+    fid = ("os%d" if name == "subject" else "om%d") % oid
+    control = ('<textarea class="textarea" id="%s" name="%s" rows="%d"%s%s>%s</textarea>' % (fid, name, rows, ro, extra, e(value)) if rows else
+               '<input class="input" id="%s" name="%s" value="%s"%s>' % (fid, name, e(value), ro))
+    return '<div class="field"><label for="%s">%s</label>%s</div>' % (fid, label, control)
+
+
+def draft_panel(r, mail_ok):
+    label = channel_label(r["channel"])
+    limit = cvgen.OUTREACH_CHANNELS.get(r["channel"], ("?", 1000, ""))[1]
+    oid, role = r["id"], outreach_role_label(r)
+    tag = {"running": '<span class="tag warn">Készül</span>', "error": '<span class="tag bad">Hiba</span>',
+           "draft": '<span class="tag">Piszkozat</span>'}.get(r["status"], '<span class="tag plain">Elküldve</span>')
+    who = '<div>%s <span class="tag plain">%s</span></div><h2>%s</h2><p class="muted">%s%s</p>' % (
+        tag, e(label), e(r["name"]), e(" · ".join(x for x in (r["title"], r["contact"]) if x)), "")
+    if r["via"]:
+        who += '<p class="muted">Címzett: <b>%s</b>, aki bemutat.</p>' % e(r["via"])
+    if role:
+        who += '<p class="muted">Pozíció: %s</p>' % e(role)
+    if r["role_ref"] and ROLE_UNREAD in (r["role_text"] or ""):
+        who += ('<div role="alert" class="notice warn">A hirdetést nem sikerült beolvasni (a LinkedIn korlátozza a kéréseket), ezért az '
+                'üzenet nem szól róla. Illeszd a szövegét a „Milyen pozícióra keres?” mezőbe, és írasd meg újra.</div>')
+    wrap = lambda inner, attr="": '<article class="panel" data-panel="m%d"%s>%s%s</article>' % (oid, attr, who, inner)
+    delete = ('<button class="btn btn-danger" name="act" value="delete" data-confirm="Törlöd a(z) %s részére írt üzenetet?" '
+              'data-ok="Törlés" data-danger>Törlés</button>') % e(r["name"])
+    if r["status"] == "running":
+        return wrap('<p class="notice" role="status">Az üzenet készül…</p>', " data-live id=\"draft%d\"" % oid)
+    if r["status"] == "error":
+        return wrap('<div role="alert" class="notice bad">%s</div><form method="post" action="/outreach/%d" class="bar" data-once>'
+                    '<button class="btn btn-primary" name="act" value="regen">Újrapróbálás</button>%s</form>' % (e(r["error"]), oid, delete))
+    profile = ('<a class="btn" href="%s" target="_blank" rel="noopener noreferrer">Profil megnyitása %s</a>' % (
+        e(safe_url(r["contact"])), ic("open_in_new")) if (r["contact"] or "").startswith("http") else "")
+    copy = ('<button type="button" class="btn" data-copy="os%d">Tárgy másolása</button>'
+            '<button type="button" class="btn" data-copy="om%d">Üzenet másolása</button>') % (oid, oid)
+    if r["status"] == "sent":
+        return wrap('<p class="muted">Elküldve: %s</p>%s%s<form method="post" action="/outreach/%d" class="bar">%s%s'
+                    '<button class="btn" name="act" value="unsent">Vissza a piszkozatok közé</button>%s</form>' % (
+                        e(fmt_dt(r["sent_at"])), copy_field(oid, "subject", "Tárgy", r["subject"] or "", False),
+                        copy_field(oid, "message", "Üzenet", r["message"] or "", False, 10), oid, copy, profile, delete))
+    is_mail = "@" in (r["contact"] or "") and not (r["contact"] or "").startswith("http") and r["channel"] == "email"
+    send = ""
+    if is_mail:
+        send = ('<button class="btn btn-primary" name="act" value="send" data-confirm="E-mailt küldesz ide: %s" data-ok="Küldés"%s>'
+                'Küldés…</button>') % (e(r["contact"]), "" if mail_ok else ' disabled title="Állítsd be az e-mail-fiókot a Beállításokban"')
+    note = ('<p class="muted">A küldéshez állítsd be az e-mail-fiókot: <a href="/settings#notify">Beállítások</a>.</p>'
+            if is_mail and not mail_ok else
+            "" if is_mail else '<p class="muted">Ezt a csatornát más programból nem lehet küldeni: másold ki az üzenetet, küldd el, majd jelöld elküldöttnek.</p>')
+    return wrap('<form method="post" action="/outreach/%d" class="col" data-draft data-once>%s%s<div class="count" data-count="om%d" data-limit="%d"></div>'
+                '<div class="bar">%s<button class="btn" name="act" value="save">Mentés</button>%s%s'
+                '<button class="btn" name="act" value="regen">Újraírás</button>'
+                '<button class="btn" name="act" value="sent">Elküldöttnek jelölés</button>%s</div>%s</form>' % (
+                    oid, copy_field(oid, "subject", "Tárgy", r["subject"] or "", True),
+                    copy_field(oid, "message", "Üzenet", r["message"] or "", True, 5 if limit <= 300 else 10), oid, limit,
+                    send, copy, profile, delete, note))
+
+
+def deck(rows, mail_ok, empty):
+    if not rows:
+        return '<div class="panel empty">%s</div>' % empty
+    picks = "".join(
+        '<button type="button" class="pick" data-pick="m%d"><span class="mark" aria-hidden="true">%s</span><span class="grow"><b>%s</b>'
+        '<small>%s</small></span></button>' % (
+            r["id"], outreach_initials(r["name"]), e(r["name"]),
+            e(" · ".join(x for x in (r["title"], channel_label(r["channel"]), outreach_role_label(r),
+                                     fmt_dt(r["sent_at"]) if r["status"] == "sent" else "") if x))) for r in rows)
+    return ('<div class="deck" data-deck><div class="deck-list"><div class="deck-items">%s</div><button type="button" '
+            'class="btn deck-more" aria-expanded="false">Lista megnyitása</button></div><div class="deck-panels">%s</div></div>') % (
+        picks, "".join(draft_panel(r, mail_ok) for r in rows))
 
 
 def outreach_page(q, flash=""):
@@ -35,129 +139,28 @@ def outreach_page(q, flash=""):
         if picked and not any(j["id"] == picked for j in jobs):
             extra = con.execute("SELECT id, title, company FROM jobs WHERE id=?", (picked,)).fetchone()
             jobs = ([extra] if extra else []) + list(jobs)
-    job_opts = '<option value="">None: a general message</option>' + "".join(
+    job_opts = '<option value="">Nincs: általános megkeresés</option>' + "".join(
         '<option value="%s"%s>%s – %s</option>' % (e(j["id"]), " selected" if j["id"] == picked else "",
                                                    e(j["title"]), e(j["company"] or "?")) for j in jobs)
-    ch_opts = "".join('<option value="%s">%s</option>' % (k, e(v[0])) for k, v in cvgen.OUTREACH_CHANNELS.items())
+    ch_opts = "".join('<option value="%s">%s</option>' % (k, e(channel_label(k))) for k in cvgen.OUTREACH_CHANNELS)
     drafts = [r for r in rows if r["status"] != "sent"]
     sent = [r for r in rows if r["status"] == "sent"]
+    ai = bool(llm_for(cfg))
+    mail_ok = bool(cfg["email"].get("username") and cfg["email"].get("password"))
 
-    head = """<div class="ui-head"><h1>Recruiters</h1>
-<p>Claude writes a short, personal first message to each recruiter, based on your CV profile and the role they hire for.
-LinkedIn does not allow sending from other programs: copy the message and open the profile with one click. E-mails can be sent from here.</p>
-<div class="ui-stats"><span class="badge badge-soft badge-primary">%d draft%s</span><span class="badge badge-soft badge-success">%d sent</span></div></div>""" % (
-        len(drafts), "" if len(drafts) == 1 else "s", len(sent))
-
-    form = """<section class="ui-section" aria-labelledby="new-h"><header><h2 id="new-h">New messages</h2></header>
-<form method="post" action="/outreach/generate" onsubmit="return rsubmit()"><div class="ui-body">
-<div class="ui-step"><span class="ui-num">1</span><div><h3>Who do you write to?</h3>
-<div class="ui-grid">
-<div class="wide"><label for="r_contact">LinkedIn profile link or e-mail</label>
-<input class="input" id="r_contact" placeholder="https://www.linkedin.com/in/…" onkeydown="renter(event)" onpaste="setTimeout(rlookup, 0)" onchange="rlookup()" autocomplete="off">
-<span class="help">Paste a LinkedIn link and the name and title fill in by themselves.</span></div>
-<div><label for="r_name">Name</label><input class="input" id="r_name" placeholder="Anna Kovács" onkeydown="renter(event)" autocomplete="off"></div>
-<div><label for="r_title">Title and company</label><input class="input" id="r_title" placeholder="Talent Acquisition @ Supercell" onkeydown="renter(event)" autocomplete="off"></div>
-<div class="wide"><label for="r_role">Role they hire for <span class="help" style="display:inline">(optional)</span></label>
-<input class="input" id="r_role" placeholder="LinkedIn job link, another job page, or a few words" onkeydown="renter(event)" autocomplete="off">
-<span class="help">Makes the message specific to that role. Tip: the “Meet the hiring team” box on a LinkedIn posting shows who hires for it.</span></div>
-<div><label for="r_kind">Recruiter works</label><select class="select" id="r_kind"><option value="">Decide from the title</option>
-<option value="inhouse">In-house: hires for their own company</option><option value="agency">Agency or freelance: hires for clients</option></select></div>
-<div style="align-self:end"><button type="button" class="btn btn-primary btn-outline" onclick="radd()">Add to the list</button></div>
-</div>
-<input type="hidden" id="r_about"><div class="ui-hint" id="rhint" role="status" aria-live="polite"></div>
-<div class="rc-people"><div class="empty" id="rempty">No recruiters yet. Add them one by one above (Enter works too).</div>
-<table class="table table-sm" id="rtable"><thead><tr><th>Name</th><th class="hide-sm">Title</th><th class="hide-sm">Role</th><th>Type</th><th></th></tr></thead>
-<tbody id="rlist"></tbody></table></div>
-<input type="hidden" name="recruiters_json" id="rjson" value="[]"></div></div>
-<div class="ui-step"><span class="ui-num">2</span><div><h3>Message</h3>
-<div class="ui-grid3">
-<div><label for="channel">Channel</label><select class="select" name="channel" id="channel" onchange="rchannel()">%s</select></div>
-<div><label for="language">Language</label><select class="select" name="language" id="language"><option value="auto">Automatic</option>
-<option value="en">English</option><option value="hu">Hungarian</option><option value="de">German</option></select></div>
-<div><label for="job_id">Posting for everyone</label><select class="select" name="job_id" id="job_id">%s</select></div>
-</div>
-<details class="ui-more" id="rmore"><summary>More options</summary><div class="ui-grid">
-<div class="wide" id="viawrap"><label for="via">Mutual connection who introduces you</label>
-<input class="input" name="via" id="via" placeholder="Péter Nagy | we worked together at Gameloft 2015–2017" autocomplete="off">
-<span class="help">On the recruiter's LinkedIn profile, “mutual connections” shows who knows both of you.</span></div>
-<div class="wide"><label for="note">Note for Claude</label><input class="input" name="note" id="note" placeholder="e.g. LinkedIn suggested them for the Unity Developer role" autocomplete="off"></div>
-</div></details></div></div>
-</div>
-<div class="ui-foot"><span class="muted" style="font-size:13px">About 1–3 cents per message. Your contact details are not sent to the API.</span>
-<button class="btn btn-primary" id="rgo">Write messages</button></div></form></section>""" % (ch_opts, job_opts)
-
-    draft_html = []
-    for r in drafts:
-        label, limit, _ = cvgen.OUTREACH_CHANNELS.get(r["channel"], ("?", 1000, ""))
-        oid, role = r["id"], outreach_role_label(r)
-        badge = {"running": '<span class="badge badge-soft badge-info"><span class="loading loading-spinner loading-xs"></span> Writing</span>',
-                 "error": '<span class="badge badge-soft badge-error">Error</span>',
-                 "draft": '<span class="badge badge-soft badge-primary">Draft</span>'}.get(r["status"], "")
-        who = """<div class="rc-who"><span class="rc-avatar" aria-hidden="true">%s</span><div><div class="name">%s</div><div class="sub">%s</div></div>
-<div class="badges"><span class="badge badge-ghost">%s</span>%s</div></div>""" % (
-            outreach_initials(r["name"]), e(r["name"]), e(r["title"] or ""), e(label), badge)
-        if r["via"]:
-            who += '<div class="rc-role">Goes to <b>%s</b>, who introduces you.</div>' % e(r["via"])
-        if role:
-            who += '<div class="rc-role">Role: %s</div>' % e(role)
-        if r["role_ref"] and ROLE_UNREAD in (r["role_text"] or ""):
-            who += ('<div role="alert" class="alert alert-warning alert-soft rc-alert"><span>The posting could not be read (LinkedIn limits requests), '
-                    'so this message is not tailored to it. Paste the posting text into “Role they hire for” and write it again.</span></div>')
-        if r["status"] == "running":
-            draft_html.append('<article class="rc-draft">%s<p class="rc-role">Claude is writing the message…</p></article>' % who)
-            continue
-        if r["status"] == "error":
-            draft_html.append("""<article class="rc-draft">%s<div role="alert" class="alert alert-error alert-soft rc-alert"><span>%s</span></div>
-<form method="post" action="/outreach/%d" class="rc-actions"><div><button class="btn btn-sm btn-primary" name="act" value="regen">Try again</button></div>
-<div><button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></form></article>""" % (who, e(r["error"]), oid))
-            continue
-        is_mail = "@" in (r["contact"] or "") and not (r["contact"] or "").startswith("http")
-        open_btn = ('<a class="btn btn-sm btn-outline" href="%s" target="_blank" rel="noopener noreferrer">Open profile %s</a>' % (e(safe_url(r["contact"])), ic("open_in_new"))
-                    if (r["contact"] or "").startswith("http") else "")
-        send_btn = ('<button class="btn btn-sm btn-outline" name="act" value="send" title="Send to %s with the e-mail settings">Send e-mail</button>'
-                    % e(r["contact"]) if is_mail and r["channel"] == "email" else "")
-        draft_html.append("""<article class="rc-draft">%s<form method="post" action="/outreach/%d"><div class="rc-fields">
-<div><label for="os%d">Subject</label><div class="join" style="width:100%%"><input class="input join-item" id="os%d" name="subject" value="%s" style="flex:1">
-<button type="button" class="btn join-item" id="ocs%d" onclick="ocopy(%d, 1)">Copy</button></div></div>
-<div><label for="om%d">Message</label><textarea class="textarea" id="om%d" name="message" rows="%d" oninput="ocount(%d,%d)">%s</textarea>
-<div class="rc-count" id="on%d"></div><script>ocount(%d,%d)</script></div></div>
-<div class="rc-actions"><div><button type="button" class="btn btn-sm btn-primary" id="oc%d" onclick="ocopy(%d)">Copy message</button>%s%s
-<button class="btn btn-sm btn-success btn-soft" name="act" value="sent">Mark as sent</button></div>
-<div><button class="btn btn-sm btn-ghost" name="act" value="save">Save edits</button><button class="btn btn-sm btn-ghost" name="act" value="regen">Rewrite</button>
-<button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></div></form></article>""" % (
-            who, oid, oid, oid, e(r["subject"] or ""), oid, oid, oid, oid, 4 if limit <= 300 else 9, oid, limit,
-            e(r["message"] or ""), oid, oid, limit, oid, oid, open_btn, send_btn))
-    drafts_sec = ('<section class="ui-section" aria-labelledby="dr-h"><header><h2 id="dr-h">Drafts</h2>'
-                  '<span class="muted" style="font-size:13px">Edit, copy, send, then mark as sent.</span></header>%s</section>'
-                  % "".join(draft_html)) if drafts else ""
-
-    sent_rows, dialogs = [], []
-    for r in sent:
-        label = cvgen.OUTREACH_CHANNELS.get(r["channel"], ("?",))[0]
-        oid, role = r["id"], outreach_role_label(r)
-        sent_rows.append("""<tr onclick="oview(%d)"><td><button type="button" class="link link-hover" style="font-weight:600;text-align:left"
-onclick="event.stopPropagation(); oview(%d)">%s</button><div class="muted" style="font-size:12.5px">%s</div></td>
-<td class="hide-sm">%s</td><td class="hide-sm">%s</td><td class="when">%s</td></tr>""" % (
-            oid, oid, e(r["name"]), e(r["title"] or ""), e(role or "—"), e(label), e(fmt_dt(r["sent_at"]))))
-        open_btn = ('<a class="btn btn-sm btn-outline" href="%s" target="_blank" rel="noopener noreferrer">Open profile %s</a>' % (e(safe_url(r["contact"])), ic("open_in_new"))
-                    if (r["contact"] or "").startswith("http") else "")
-        dialogs.append("""<dialog class="modal" id="dlg%d" aria-labelledby="dlgt%d"><div class="modal-box rc-modal ui">
-<form method="dialog"><button class="btn btn-sm btn-circle btn-ghost" style="position:absolute;right:10px;top:10px" aria-label="Close">%s</button></form>
-<h3 id="dlgt%d">%s</h3><div class="sub">%s%s · %s · sent %s</div>
-<label for="os%d">Subject</label><div class="join" style="width:100%%;margin-bottom:12px"><input class="input join-item" id="os%d" value="%s" readonly style="flex:1">
-<button type="button" class="btn join-item" id="ocs%d" onclick="ocopy(%d, 1)">Copy</button></div>
-<label for="om%d">Message</label><textarea class="textarea" id="om%d" rows="10" readonly>%s</textarea>
-<form method="post" action="/outreach/%d" class="modal-action"><div><button type="button" class="btn btn-sm btn-primary" id="oc%d" onclick="ocopy(%d)">Copy message</button>%s</div>
-<div><button class="btn btn-sm btn-ghost" name="act" value="unsent">Move back to drafts</button>
-<button class="btn btn-sm btn-ghost text-error" name="act" value="delete">Delete</button></div></form></div>
-<form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>""" % (
-            oid, oid, ic("close"), oid, e(r["name"]), e(r["title"] or ""), (" · " + e(role)) if role else "", e(label), e(fmt_dt(r["sent_at"])),
-            oid, oid, e(r["subject"] or ""), oid, oid, oid, oid, e(r["message"] or ""), oid, oid, oid, open_btn))
-    sent_sec = ("""<section class="ui-section" aria-labelledby="se-h"><header><h2 id="se-h">Sent</h2>
-<span class="muted" style="font-size:13px">Select a row to see the message.</span></header>
-<div style="overflow-x:auto"><table class="table rc-sent"><thead><tr><th>Recruiter</th><th class="hide-sm">Role</th><th class="hide-sm">Channel</th><th>Sent</th></tr></thead>
-<tbody>%s</tbody></table></div></section>%s""" % ("".join(sent_rows), "".join(dialogs))) if sent else ""
-
+    compose = ('<details class="panel" id="new"%s><summary class="btn btn-primary">＋ Új megkeresés</summary>%s</details>') % (
+        " open" if picked or not rows else "", compose_form(job_opts, ch_opts, ai))
+    find = ('<div class="pg-search js-only"><input class="input" type="search" data-search=".deck-items .pick" '
+            'placeholder="Keresés: toborzó, cég, pozíció" aria-label="Keresés a megkeresések között">'
+            '<p id="search_none" class="muted" role="status" hidden>Nincs találat.</p></div>') if rows else ""
+    lists = ('<div data-tabs style="margin-top:16px">%s<div class="seg js-only" role="tablist" aria-label="Üzenetek állapota">'
+             '<button type="button" role="tab" data-tab="drafts" aria-selected="true">Piszkozatok <b>%d</b></button>'
+             '<button type="button" role="tab" data-tab="sent">Elküldve <b>%d</b></button></div>'
+             '<section id="drafts" aria-label="Piszkozatok">%s</section><section id="sent" aria-label="Elküldve">%s</section></div>') % (
+        find, len(drafts), len(sent), deck(drafts, mail_ok, "Nincs piszkozat. Az „Új megkeresés” gombbal készíthetsz."),
+        deck(sent, mail_ok, "Még nem küldtél megkeresést."))
     busy = any(r["status"] == "running" for r in rows)
-    body = '<div class="ui rc">%s%s%s%s%s</div>%s' % (head, form, drafts_sec, sent_sec, OUTREACH_JS, OUTREACH_FORM_JS)
-    return page("Recruiters", body, flash, refresh=3 if busy else 0)
+    lead = ("Rövid, személyes első üzenet minden toborzónak a profilod és a keresett pozíció alapján. " if ai else
+            "Első üzenet sablonból, kézzel szerkeszthető (AI-kulccsal személyre szabott). ") + \
+        "A LinkedIn nem enged más programból küldeni: másold ki az üzenetet és nyisd meg a profilt."
+    return page("Kapcsolatok", compose + lists + script("outreach"), flash, refresh=3 if busy else 0, lead=lead)

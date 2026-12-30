@@ -81,9 +81,9 @@ class Workers:
         d = seed(uid)
         port = _free_port()
         env = dict(os.environ, JOBWATCH_DATA=d, JOBWATCH_DOCS=os.path.join(d, "docs"), JOBWATCH_PORT=str(port),
-                   JOBWATCH_HOST="127.0.0.1", JOBWATCH_PASSWORD="")
+                   JOBWATCH_HOST="127.0.0.1", JOBWATCH_PASSWORD="", JOBWATCH_NO_SUBSCRIPTION="1")
         for k in list(env):
-            if k.startswith(("BREVO_", "GOOGLE_", "FACEBOOK_")):
+            if k.startswith(("BREVO_", "GOOGLE_", "FACEBOOK_", "CLAUDE_CODE_")):
                 del env[k]   # a worker never sees the gateway's secrets
         logf = open(os.path.join(d, "worker.log"), "ab")
         proc = subprocess.Popen([sys.executable, os.path.join(settings.ROOT, "app.py")], env=env, stdout=logf, stderr=logf,

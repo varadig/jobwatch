@@ -5,6 +5,7 @@ import json
 import os
 import re
 
+from jobwatch.domain.cvparse import parse_profile
 from jobwatch.llm import LlmError
 
 CVError = LlmError   # what the callers catch
@@ -312,6 +313,40 @@ def tailor(llm, profile, job, description):
     return data
 
 
+# ---------------------------------------------------------------- without a language model
+def untailored(profile, job):
+    """The documents' data straight from the profile, in the shape a model would answer with (SCHEMA)."""
+    experience = [{"heading": x["heading"], "role": x["role"], "period": x["period"], "intro": x.get("intro", ""),
+                   "bullets": x.get("bullets", []),
+                   "projects": [{k: p.get(k, "") for k in ("name", "role", "text")} for p in x.get("projects", [])]}
+                  for x in profile["experience"]]
+    short = [dict(x, bullets=x["bullets"][:3], projects=x["projects"][:3]) for x in experience]
+    head = {"headline": profile.get("headline", ""), "summary": profile.get("summary", ""), "skills": profile.get("skills", [])}
+    letter = "Dear %s team,\n\nI am applying for the %s position.\n\n%s\n\nKind regards,\n%s" % (
+        job.get("company") or "hiring", job.get("title") or "", head["summary"], profile.get("name", ""))
+    return dict(head, language="en", experience=experience, languages=profile.get("languages", ""),
+                resume=dict(head, experience=short), cover_letter=letter,
+                email_subject="Application: %s" % (job.get("title") or ""),
+                match_notes=["Made without AI: the profile as it is. Edit the cover letter below before sending."])
+
+
+def outreach_template(profile, recruiter, job, channel, language):
+    """A first message to edit by hand, when no model is set up."""
+    limit = OUTREACH_CHANNELS[channel][1]
+    who = (recruiter.get("name") or "").strip()
+    role = " – ".join(x for x in ((job or {}).get("title"), (job or {}).get("company")) if x)
+    headline, name = profile.get("headline", ""), profile.get("name", "")
+    if language == "hu":
+        text = "Kedves %s!\n\n%s%s vagyok. Szívesen beszélnék a lehetőségekről.\n\nÜdvözlettel:\n%s" % (
+            who, ("A következő pozíció érdekel: %s. " % role) if role else "", headline, name)
+        subject = "Érdeklődés: %s" % (role or headline)
+    else:
+        text = "Hi %s,\n\n%sI work as %s and would be glad to talk about it.\n\nBest regards,\n%s" % (
+            who.split(" ")[0], ("I am interested in the %s role. " % role) if role else "", headline, name)
+        subject = "Interested: %s" % (role or headline)
+    return {"subject": subject, "message": text[:limit], "_model": "template"}
+
+
 # ---------------------------------------------------------------- foto szabaly
 NO_PHOTO_RE = re.compile(
     r"united states|\busa?\b|united kingdom|\buk\b|england|scotland|wales|london|canada|australia|new zealand|"
@@ -615,13 +650,16 @@ def profile_from_text(llm, text):
     """Profile JSON (dict) from the CV text. Same structure as DEFAULT_PROFILE."""
     text = (text or "").strip()
     if not text:
-        raise CVError("No CV text.")
+        raise CVError("Nincs önéletrajz-szöveg.")
     if len(text) > MAX_CV_CHARS:
-        raise CVError("The CV text is too long (max. %d characters)." % MAX_CV_CHARS)
+        raise CVError("Az önéletrajz szövege túl hosszú (legfeljebb %d karakter)." % MAX_CV_CHARS)
     if not llm:
-        raise CVError("No AI key is set (Settings → AI).")
+        data = parse_profile(text)
+        if not data["name"] or not data["experience"]:
+            raise CVError("A szövegben nem találtunk nevet vagy munkatapasztalatot.")
+        return data
     data = llm.json(purpose="CV profile import", system=PROFILE_SYSTEM, user="<cv>\n%s\n</cv>" % text, schema=PROFILE_SCHEMA, effort="medium",
                     timeout=300.0, max_tokens=12000).data
     if not data.get("name") or not data.get("experience"):
-        raise CVError("Could not extract the name or work experience from the CV.")
+        raise CVError("Az önéletrajzból nem sikerült kinyerni a nevet vagy a munkatapasztalatot.")
     return data

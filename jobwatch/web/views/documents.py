@@ -1,173 +1,326 @@
 """The CV page of a posting, the Documents page and the CV profile page."""
 import json
 import os
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from jobwatch import cvgen
+from jobwatch.config import config_store
 from jobwatch.db import database
-from jobwatch.env import DOCS_ROOT
+from jobwatch.env import DOCS_ROOT, OWN_CV_PATH
+from jobwatch.llm import llm_for
 from jobwatch.net import http
-from jobwatch.services.documents import DOC_LABEL, cv_paths, doc_names, load_profile, smb_path
+from jobwatch.services.documents import cv_paths, doc_names, load_profile, smb_path
 from jobwatch.services.logos import logo_files
 from jobwatch.util.text import e, safe_url, strip_tags
 from jobwatch.util.timeutil import fmt_dt
-from jobwatch.web.components import ic, logo_html, page, wm_html
+from jobwatch.web.components import ic, logo_html, page, script, wm_html
+
+DOC_NAME = {"cv": "Önéletrajz", "resume": "Rövid önéletrajz", "letter": "Kísérőlevél"}
+STATE_TAG = {"done": ("Kész", ""), "running": ("Készül", " warn"), "error": ("Hiba", " bad"), "": ("Nincs dokumentum", " plain")}
+
+
+def qq(s):
+    return e(urllib.parse.quote(s, safe=""))
+
+
+def has_ai():
+    with config_store.lock:
+        return bool(llm_for(config_store.load()))
+
+
+def can_mail():
+    with config_store.lock:
+        m = config_store.load()["email"]
+    return bool(m.get("username") and m.get("password"))
+
+
+def state_tag(state):
+    label, cls = STATE_TAG.get(state, STATE_TAG[""])
+    return '<span class="tag%s">%s</span>' % (cls, label)
+
+
+# ---- the list of everything that has documents (or is getting them)
+
+def docs_index():
+    """One entry per posting with documents on disk or a generation in the database, grouped by company."""
+    with database.connect() as con:
+        cvs = {r["job_id"]: dict(r) for r in con.execute(
+            "SELECT c.job_id, c.status, c.sent_to, c.sent_at, j.title, j.company FROM cvs c LEFT JOIN jobs j ON j.id = c.job_id")}
+    out, seen = [], set()
+    if os.path.isdir(DOCS_ROOT):
+        for co in sorted(os.listdir(DOCS_ROOT), key=str.lower):
+            cdir = os.path.join(DOCS_ROOT, co)
+            if not os.path.isdir(cdir):
+                continue
+            for jd in sorted(os.listdir(cdir)):
+                d = os.path.join(cdir, jd)
+                if not os.path.isdir(d):
+                    continue
+                try:
+                    with open(os.path.join(d, "info.json"), encoding="utf-8") as fh:
+                        info = json.load(fh)
+                except Exception:
+                    info = {}
+                jid = info.get("job_id") or ""
+                cv = cvs.get(jid) or {}
+                seen.add(jid)
+                out.append({"folder": co, "company": co, "title": info.get("title") or jd, "jid": jid, "dir": d, "info": info,
+                            "state": cv.get("status") if cv.get("status") in ("running", "error") else "done",
+                            "sent_at": cv.get("sent_at"), "sent_to": cv.get("sent_to")})
+    for jid, cv in cvs.items():
+        if jid not in seen and cv["status"] in ("running", "error", "done") and cv["title"]:
+            out.append({"folder": None, "company": cv["company"] or "?", "title": cv["title"], "jid": jid, "dir": None, "info": {},
+                        "state": cv["status"], "sent_at": cv["sent_at"], "sent_to": cv["sent_to"]})
+    out.sort(key=lambda x: (x["company"].lower(), x["title"].lower()))
+    return out
+
+
+def older_versions(d):
+    old = os.path.join(d, "korabbi")
+    if not os.path.isdir(old):
+        return []
+    return [(v, sorted(f for f in os.listdir(os.path.join(old, v)) if f.endswith(".pdf")))
+            for v in sorted(os.listdir(old), reverse=True)]
+
+
+def file_link(d, fn, label, cls="btn"):
+    rel = os.path.relpath(os.path.join(d, fn), DOCS_ROOT)
+    return '<a class="%s" href="/docs/file?p=%s" target="_blank">%s</a>' % (cls, qq(rel), e(label))
+
+
+def older_fold(d):
+    versions = older_versions(d) if d else []
+    if not d:
+        return ""
+    inner = "".join('<div class="record"><div class="grow"><b>%s</b></div><div class="bar">%s</div></div>' % (
+        e(v), "".join(file_link(os.path.join(d, "korabbi", v), f, f) for f in files) or '<span class="muted">Nincs PDF</span>')
+        for v, files in versions)
+    return '<details class="fold"><summary>Korábbi változatok · %d</summary>%s</details>' % (
+        len(versions), inner or '<p class="muted">Ez az első változat.</p>')
+
+
+def deck_list(entries, current="", links=True):
+    """The left column: search, company groups, one item per posting."""
+    items, co = [], None
+    for i, x in enumerate(entries):
+        if x["company"] != co:
+            if co is not None:
+                items.append("</div>")
+            co = x["company"]
+            zip_ = ('<a class="btn" href="/docs/package.zip?company=%s">Cég · ZIP</a>' % qq(x["folder"])) if x["folder"] else ""
+            items.append('<div class="co-group"><div class="deck-group"><span>%s</span>%s</div>' % (e(co), zip_))
+        label = STATE_TAG.get(x["state"], STATE_TAG[""])[0] + (" · elküldve" if x["sent_at"] else "")
+        inner = '<span class="grow"><b>%s</b><small>%s · %s</small></span>' % (e(x["title"]), e(x["company"]), label)
+        on = x["jid"] == current
+        if links and x["jid"]:
+            items.append('<a class="pick%s" href="/cv/%s"%s>%s</a>' % (
+                " on" if on else "", qq(x["jid"]), ' aria-current="true"' if on else "", inner))
+        else:
+            items.append('<button type="button" class="pick" data-pick="doc%d">%s</button>' % (i, inner))
+    if co is not None:
+        items.append("</div>")
+    return ('<div class="deck-list"><div class="deck-search js-only"><input class="input" type="search" data-search=".deck-items .pick" '
+            'data-group=".co-group" placeholder="Keresés: cég, pozíció" aria-label="Keresés a dokumentumok között">'
+            '<p id="search_none" class="muted" role="status" hidden>Nincs találat.</p></div>'
+            '<div class="deck-items">%s</div><button type="button" class="btn deck-more" aria-expanded="false">Lista megnyitása</button>'
+            '</div>') % "".join(items)
+
+
+def docs_page():
+    entries = docs_index()
+    if not entries:
+        return page("Dokumentumok", '<div class="panel empty"><p>Még nincs dokumentum. Egy állás részleteinél az „Önéletrajz '
+                                    'készítése” gombbal készítheted el az elsőt.</p><a class="btn" href="/">Állások</a></div>')
+    panels = []
+    for i, x in enumerate(entries):
+        d, info = x["dir"], x["info"]
+        files, post = "", ""
+        if d:
+            files = "".join(
+                '<div class="record"><div class="grow"><b>%s</b><small>PDF</small></div>%s</div>' % (
+                    DOC_NAME[k], file_link(d, fn, "PDF ↓"))
+                for k, fn in doc_names().items() if os.path.exists(os.path.join(d, fn)))
+            if os.path.exists(os.path.join(d, "hirdetes.txt")):
+                post = file_link(d, "hirdetes.txt", "Hirdetés szövege", "btn")
+        zip_ = '<a class="btn btn-primary" href="/cv/%s/package.zip">Csomag · ZIP</a>' % qq(x["jid"]) if x["jid"] and d else ""
+        opened = '<a class="btn" href="/cv/%s">Megnyitás és szerkesztés</a>' % qq(x["jid"]) if x["jid"] else ""
+        meta = []
+        if info.get("generated"):
+            meta.append("Készült: %s" % e(fmt_dt(info["generated"])))
+        if info.get("work_mode"):
+            meta.append(wm_html(info["work_mode"]))
+        if info.get("url"):
+            meta.append('<a href="%s" target="_blank" rel="noopener">Eredeti hirdetés %s</a>' % (e(safe_url(info["url"])), ic("open_in_new")))
+        sent = ('<div class="notice">Elküldve: %s → %s</div>' % (e(fmt_dt(x["sent_at"])), e(x["sent_to"]))) if x["sent_at"] else ""
+        panels.append('<article class="panel" data-panel="doc%d">%s<h2>%s</h2><p class="muted">%s</p><p class="muted">%s</p>%s'
+                      '<div class="bar">%s%s%s</div><div>%s</div>%s</article>' % (
+                          i, state_tag(x["state"]), e(x["title"]), e(x["company"]), " · ".join(meta), sent, zip_, opened, post,
+                          files, older_fold(d)))
+    foot = ('<p class="muted" style="margin-top:16px">Újrageneráláskor a régi változat a <code>korabbi/</code> mappába kerül. '
+            'Mappa: <code>%s</code></p>') % e(smb_path(DOCS_ROOT))
+    body = '<div class="deck" data-deck>%s<div class="deck-panels">%s</div></div>%s' % (
+        deck_list(entries, links=False), "".join(panels), foot)
+    return page("Dokumentumok", body, actions='<a class="btn" href="/docs/package.zip">Összes letöltése · ZIP</a>')
+
+
+# ---- a posting's documents
+
+def send_section(qid, to, subject, body, note, generated, opened=False):
+    """The e-mail form: with the generated documents, the uploaded CV, or both to choose from."""
+    radio = lambda v, label, on=False: ('<label class="check"><input type="radio" class="radio" name="attach" value="%s"%s> %s'
+                                        '</label>' % (v, " checked" if on else "", label))
+    choices = (radio("cv", "Önéletrajz", True) + radio("resume", "Rövid önéletrajz") + radio("both", "Mindkettő")) if generated else ""
+    if os.path.isfile(OWN_CV_PATH):
+        choices += radio("own", "Saját PDF", not generated)
+    if generated:
+        choices += ('<label class="check"><input type="checkbox" class="checkbox" name="attach_letter"> Kísérőlevél PDF-ben is</label>')
+    ok = can_mail()
+    return ('<details class="fold" id="send"%s><summary>Küldés e-mailben</summary><p class="muted">%s Semmi nem megy ki, amíg a gombbal '
+            'és a megerősítéssel el nem küldöd. A Beállításokban megadott e-mail-fiókról küldjük.</p>'
+            '<form method="post" action="/cv/%s/send" class="form" data-confirm="Elküldöd ezt a jelentkezést?" data-summary="mail" '
+            'data-ok="Küldés" data-once>'
+            '<div class="field"><label for="to">Címzett</label><input class="input" id="to" name="to" value="%s" required type="email"></div>'
+            '<div class="field"><label for="subject">Tárgy</label><input class="input" id="subject" name="subject" value="%s"></div>'
+            '<div class="field wide"><label for="body">Üzenet</label><textarea class="textarea" id="body" name="body" rows="12">%s</textarea></div>'
+            '<fieldset class="wide"><legend><b>Csatolmány</b></legend><div class="checks">%s</div></fieldset>'
+            '<div class="wide"><button class="btn btn-primary"%s>Ellenőrzés és küldés…</button>%s</div></form></details>') % (
+        " open" if opened else "", note, qid, e(to), e(subject), e(body), choices, "" if ok else " disabled",
+        "" if ok else '<span class="help">A küldéshez állítsd be az e-mail-fiókot: <a href="/settings#notify">Beállítások → Értesítések</a>.</span>')
+
+
+def gen_form(qid, cv, desc, done, ai):
+    error = ('<div role="alert" class="notice bad">%s <a href="/settings#ai">AI-modellek beállítása</a></div>' % e(cv["error"])) \
+        if cv and cv["status"] == "error" else ""
+    label = ("Új változat készítése" if done else "Újrapróbálás" if error else
+             "Dokumentumok készítése" if ai else "Dokumentumok készítése a profilból")
+    help_ = ("A Claude ebből a hirdetésszövegből dolgozik: javítsd vagy egészítsd ki, ha hiányzik valami. Csak a profilodban szereplő "
+             "tények kerülnek bele; az elérhetőségeidet nem küldjük el az API-nak. Kb. 5–15 cent." if ai else
+             "Nincs AI-kulcs, ezért a dokumentumok a profilodból készülnek, rövid, szerkeszthető kísérőlevéllel. Ingyenes. "
+             'A hirdetéshez igazításhoz <a href="/settings#ai">AI-kulcs</a> kell.')
+    return ('%s<form method="post" action="/cv/%s/generate" data-once><div class="field"><label for="description">Hirdetés szövege</label>'
+            '<textarea class="textarea" id="description" name="description" rows="10">%s</textarea><span class="help">%s</span></div>'
+            '<button class="btn%s" style="margin-top:12px">%s</button></form>') % (
+        error, qid, e(desc), help_, "" if done else " btn-primary", label)
+
+
+def edit_forms(qid, data):
+    main = {k: v for k, v in data.items() if not k.startswith("_") and k not in ("resume", "cover_letter")}
+    dump = lambda v: e(json.dumps(v, ensure_ascii=False, indent=2))
+    area = lambda name, label, text, rows, attr="": ('<div class="field"><label for="%s">%s</label><textarea class="textarea ui-mono" '
+                                                     'id="%s" name="%s" rows="%d"%s>%s</textarea></div>') % (name, label, name, name, rows, attr, text)
+    resume = area("data_resume", "Rövid önéletrajz (JSON)", dump(data["resume"]), 12, " data-json") if "resume" in data else ""
+    return ('<details class="fold" id="edit"><summary>Kézi szerkesztés</summary><p class="muted">Mentéskor a PDF-ek újraépülnek, '
+            'API-hívás nélkül.</p><form method="post" action="/cv/%s/save" class="col" data-once>%s%s%s'
+            '<div><button class="btn">Mentés és PDF-ek újraépítése</button></div></form></details>') % (
+        qid, area("data_letter", "Kísérőlevél", e(data.get("cover_letter", "")), 12),
+        resume, area("data_cv", "Önéletrajz (JSON)", dump(main), 16, " data-json"))
 
 
 def cv_page(jid, flash=""):
     with database.connect() as con:
         r = con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
         if not r:
-            return page("Not found", "<p>No such posting.</p>")
+            return page("Nincs ilyen hirdetés", '<div class="panel empty">Nincs ilyen hirdetés. <a href="/docs">Dokumentumok</a></div>')
         job = dict(r)
         cv = con.execute("SELECT * FROM cvs WHERE job_id=?", (jid,)).fetchone()
-    qid = e(urllib.parse.quote(jid, safe=""))
-    head = """<div class="ui-head"><a href="/" style="font-size:13px">%s Jobs</a><div class="job-head" style="margin-top:6px">%s<div><h1>%s</h1>
-<p style="margin-top:2px">%s · %s · %s · <b>%d points</b> · <a href="%s" target="_blank" rel="noopener">posting %s</a></p></div></div>
-<div class="ui-btns" style="margin-top:12px"><a class="btn btn-sm btn-outline" href="/outreach?job=%s">Message a recruiter about this posting</a></div></div>""" % (
-        ic("arrow_back"), logo_html(job["company"], logo_files(), 52), e(job["title"]), e(job["company"] or "?"),
-        e(job["location"] or "-"), wm_html(job.get("work_mode") or "unknown"), job["score"], e(safe_url(job["url"])),
-        ic("open_in_new"), qid)
-    if cv and cv["status"] == "running":
-        return page("Generating CV", '<div class="ui">%s<section class="ui-section"><div class="ui-body ui-empty">'
-                    '<span class="loading loading-spinner loading-md"></span><p>Claude is writing the CV, Resume and cover letter for this posting '
-                    '(about 1–2 minutes). The page refreshes by itself.</p></div></section></div>' % head, flash, refresh=5)
-    desc = cv["description"] if cv and cv["description"] else cvgen.fetch_description(http.get, strip_tags, job)
-    done = bool(cv and cv["status"] == "done")
-    gen_form = """<section class="ui-section"><header><div><h2>%s</h2><p class="ui-desc">Claude works from this posting text: fix or extend it if
-something is missing. Only facts from your CV profile go in; your contact details are not sent to the API.</p></div></header>
-<form method="post" action="/cv/%s/generate"><div class="ui-body">%s<label for="description">Posting text</label>
-<textarea class="textarea" id="description" name="description" rows="12">%s</textarea></div>
-<div class="ui-foot"><span class="muted" style="font-size:13px">About 5–15 cents.</span><button class="btn %s">%s</button></div></form></section>""" % (
-        "Write it again" if done else "Create documents for this posting", qid,
-        ('<div role="alert" class="alert alert-error alert-soft" style="margin-bottom:12px"><span>%s</span></div>' % e(cv["error"]))
-        if cv and cv["status"] == "error" else "",
-        e(desc), "btn-outline" if done else "btn-primary",
-        "Regenerate the documents" if done else "Write CV + Resume + cover letter")
-    if not done:
-        return page("CV", '<div class="ui">%s%s</div>' % (head, gen_form), flash)
-    data = json.loads(cv["data"])
-    notes = "".join("<li>%s</li>" % e(n) for n in data.get("match_notes", []))
-    emails = cvgen.find_emails(desc)
-    sent = ('<div role="status" class="alert alert-success alert-soft" style="margin-bottom:12px"><span>Sent %s → %s</span></div>'
-            % (e(fmt_dt(cv["sent_at"])), e(cv["sent_to"]))) if cv["sent_at"] else ""
-    paths = cv_paths(jid)
-    folder = smb_path(os.path.dirname(paths["cv"])) if paths["cv"] else ""
-    photo = data.get("_photo", True)
-    docs = """<section class="ui-section"><header><div><h2>Documents</h2><p class="ui-desc">Written by %s, %s.</p></div></header>
-<div class="ui-body"><div class="ui-btns"><a class="btn btn-sm btn-primary" href="/cv/%s/cv.pdf" target="_blank">CV (detailed)</a>
-<a class="btn btn-sm btn-primary" href="/cv/%s/resume.pdf" target="_blank">Resume (1 page)</a>
-<a class="btn btn-sm btn-outline" href="/cv/%s/letter.pdf" target="_blank">Cover letter</a>
-<a class="btn btn-sm btn-secondary" href="/cv/%s/package.zip">Download all (zip)</a></div>
-<form method="post" action="/cv/%s/photo" class="ui-inline"><span>Photo on the CV: <b>%s</b></span>
-<button class="btn btn-xs btn-ghost" name="photo" value="%s">%s</button>
-<span class="help">By default no photo for US, UK, Canadian and Australian postings.</span></form>
-<h3 class="ui-h3">%s</h3><p>%s</p>
-<h3 class="ui-h3">Notes for you</h3><ul class="ui-list">%s</ul>
-<p class="help">Folder (on a Mac: Finder → Go → Connect to Server): <code>%s</code></p></div></section>""" % (
-        e(data.get("_model", "") or "Claude"), e(fmt_dt(cv["created"])), qid, qid, qid, qid, qid,
-        "yes" if photo else "no", "off" if photo else "on", "Remove the photo" if photo else "Add a photo",
-        e(data["headline"]), e(data["summary"]), notes, e(folder))
-    send = """<section class="ui-section"><header><div><h2>Send by e-mail</h2><p class="ui-desc">%s Nothing is sent until you press
-the button and confirm. It goes from the e-mail account in Settings.</p></div></header>
-<form method="post" action="/cv/%s/send" onsubmit="return confirm('Send the application to ' + this.to.value + '?')"><div class="ui-body">%s<div class="ui-grid">
-<div><label for="to">Recipient</label><input class="input" id="to" name="to" value="%s" required type="email"></div>
-<div><label for="subject">Subject</label><input class="input" id="subject" name="subject" value="%s"></div>
-<div class="wide"><label for="body">Message</label><textarea class="textarea" id="body" name="body" rows="12">%s</textarea></div>
-<div class="wide"><label>Attachments</label><div class="ui-checks">
-<label><input type="radio" class="radio radio-sm radio-primary" name="attach" value="cv" checked> CV</label>
-<label><input type="radio" class="radio radio-sm radio-primary" name="attach" value="resume"> Resume</label>
-<label><input type="radio" class="radio radio-sm radio-primary" name="attach" value="both"> Both</label>
-<label><input type="checkbox" class="checkbox checkbox-sm checkbox-primary" name="attach_letter"> Cover letter as a PDF too</label></div></div>
-</div></div><div class="ui-foot"><span></span><button class="btn btn-primary">Send the application</button></div></form></section>""" % (
-        ("E-mail addresses in the posting: " + e(", ".join(emails)) + ".") if emails else
-        "The posting has no e-mail address; most companies want the PDF uploaded on their application form.",
-        qid, sent, e(emails[0] if emails else ""), e(data.get("email_subject", "")), e(data["cover_letter"]))
-    edit = """<section class="ui-section"><header><div><h2>Edit by hand</h2><p class="ui-desc">The CV, the Resume (<code>resume</code>) and the
-cover letter in JSON. Saving rebuilds the PDFs, without an API call.</p></div></header>
-<form method="post" action="/cv/%s/save"><div class="ui-body"><textarea class="textarea ui-mono" name="data" rows="18" aria-label="Document content (JSON)">%s</textarea></div>
-<div class="ui-foot"><span></span><button class="btn btn-outline">Save and rebuild the PDFs</button></div></form></section>""" % (
-        qid, e(json.dumps({k: v for k, v in data.items() if not k.startswith("_")}, ensure_ascii=False, indent=2)))
-    return page("CV", '<div class="ui">%s%s%s%s%s</div>' % (head, docs, send, gen_form, edit), flash)
+    qid = qq(jid)
+    status = cv["status"] if cv and cv["status"] in ("done", "running", "error") else ""
+    done = status == "done"
+    entries = docs_index()
+    if not any(x["jid"] == jid for x in entries):
+        entries.insert(0, {"folder": None, "company": job["company"] or "?", "title": job["title"], "jid": jid, "dir": None,
+                           "info": {}, "state": status, "sent_at": None, "sent_to": None})
+    head = ('%s<div class="bar">%s<div class="grow"><h2>%s</h2><p class="muted">%s · %s · %s · <b>%d pont</b> · '
+            '<a href="%s" target="_blank" rel="noopener">Eredeti hirdetés %s</a></p></div></div>') % (
+        state_tag(status), logo_html(job["company"], logo_files()), e(job["title"]), e(job["company"] or "?"), e(job["location"] or "-"),
+        wm_html(job.get("work_mode") or "unknown"), job["score"], e(safe_url(job["url"])), ic("open_in_new"))
+    links = ('<a class="btn btn-link" href="/job/%s">Állás</a><a class="btn btn-link" href="/outreach?job=%s">Üzenet toborzónak</a>') % (qid, qid)
+    sent = ('<div role="status" class="notice">Elküldve: %s → %s</div>' % (e(fmt_dt(cv["sent_at"])), e(cv["sent_to"]))) \
+        if cv and cv["sent_at"] else ""
+
+    if status == "running":
+        body = ('%s<div class="notice warn" role="status"><span class="loading loading-spinner loading-sm"></span> A CV, a rövid '
+                'önéletrajz és a kísérőlevél készül (kb. 1–2 perc). Az oldal magától frissül, közben nyugodtan dolgozz tovább.</div>'
+                '<div class="bar"><button class="btn" disabled>Készül…</button>%s</div>') % (head, links)
+        refresh = 5
+    else:
+        refresh = 0
+        desc = cv["description"] if cv and cv["description"] else cvgen.fetch_description(http.get, strip_tags, job)
+        ai = has_ai()
+        emails = cvgen.find_emails(desc)
+        found = (("E-mail-cím a hirdetésben: " + e(", ".join(emails)) + ".") if emails else
+                 "A hirdetésben nincs e-mail-cím; a legtöbb cég a saját jelentkezési űrlapján várja a PDF-et.")
+        if not done:
+            own = send_section(qid, emails[0] if emails else "", "Application: %s" % job["title"], "", found, False) \
+                if os.path.isfile(OWN_CV_PATH) else ""
+            body = "%s%s<div class=\"bar\">%s</div>%s%s" % (head, sent, links, gen_form(qid, cv, desc, False, ai), own)
+        else:
+            data = json.loads(cv["data"])
+            paths = cv_paths(jid)
+            folder = smb_path(os.path.dirname(paths["cv"])) if paths["cv"] else ""
+            photo = data.get("_photo", True)
+            records = "".join(
+                '<div class="record"><div class="grow"><b>%s</b><small>PDF</small></div><div class="bar">'
+                '<a class="btn" href="#edit" data-open>Szerkesztés</a><a class="btn" href="/cv/%s/%s.pdf" target="_blank">PDF ↓</a></div></div>'
+                % (DOC_NAME[k], qid, k) for k in ("cv", "resume", "letter"))
+            records += ('<div class="record"><div class="grow"><b>Portré az önéletrajzon</b><small>%s. Alapból nincs fénykép az amerikai, '
+                        'brit, kanadai és ausztrál hirdetéseknél.</small></div><form method="post" action="/cv/%s/photo" data-once>'
+                        '<button class="btn" name="photo" value="%s">%s</button></form></div>') % (
+                "Látható" if photo else "Kikapcsolva", qid, "off" if photo else "on", "Eltávolítás" if photo else "Hozzáadás")
+            notes = "".join("<li>%s</li>" % e(n) for n in data.get("match_notes", []))
+            d = os.path.dirname(paths["cv"]) if paths["cv"] else None
+            body = ('%s%s<div class="bar"><a class="btn btn-primary" href="/cv/%s/package.zip">Csomag · ZIP</a>'
+                    '<a class="btn" href="#send" data-open>E-mail…</a>%s</div><div>%s</div>'
+                    '<details class="fold"><summary>Összefoglaló és megjegyzések</summary><h3>%s</h3><p>%s</p>%s'
+                    '<p class="muted">Készítette: %s, %s. Mappa: <code>%s</code></p></details>%s%s'
+                    '<details class="fold"><summary>Újragenerálás</summary>%s</details>%s') % (
+                head, sent, qid, links, records, e(data.get("headline", "")), e(data.get("summary", "")),
+                '<ul class="plain-list">%s</ul>' % notes if notes else "", e(data.get("_model", "") or "Claude"),
+                e(fmt_dt(cv["created"])), e(folder),
+                send_section(qid, emails[0] if emails else "", data.get("email_subject", ""), data.get("cover_letter", ""), found, True),
+                older_fold(d), gen_form(qid, cv, desc, True, ai), edit_forms(qid, data))
+    content = ('<div class="deck">%s<div class="deck-panels" style="display:block"><article class="panel" id="cv_main"%s>%s</article></div></div>') % (
+        deck_list(entries, jid), " data-live" if status == "running" else "", body)
+    return page("Dokumentumok", content + script("documents"), flash, refresh=refresh)
 
 
-def docs_page():
-    if not os.path.isdir(DOCS_ROOT):
-        return page("Documents", '<div class="ui"><div class="ui-head"><h1>Documents</h1></div><section class="ui-section">'
-                                 '<div class="ui-body ui-empty">No documents yet. On a posting in the Jobs list, press “CV + Resume” '
-                                 'to create the first one.</div></section></div>')
-    with database.connect() as con:
-        sent = {r["job_id"]: r for r in con.execute("SELECT job_id, sent_to, sent_at FROM cvs")}
-    blocks = []
-    for co in sorted(os.listdir(DOCS_ROOT), key=str.lower):
-        cdir = os.path.join(DOCS_ROOT, co)
-        if not os.path.isdir(cdir):
-            continue
-        jobs_html = []
-        for jd in sorted(os.listdir(cdir)):
-            d = os.path.join(cdir, jd)
-            if not os.path.isdir(d):
-                continue
-            info = {}
-            try:
-                with open(os.path.join(d, "info.json"), encoding="utf-8") as fh:
-                    info = json.load(fh)
-            except Exception:
-                pass
-            rel = os.path.relpath(d, DOCS_ROOT)
-            files = "".join('<a class="btn btn-sm btn-outline" href="/docs/file?p=%s" target="_blank">%s</a>' % (
-                e(urllib.parse.quote(os.path.join(rel, fn))), e(DOC_LABEL[k])) for k, fn in doc_names().items()
-                if os.path.exists(os.path.join(d, fn)))
-            if os.path.exists(os.path.join(d, "hirdetes.txt")):
-                files += '<a class="btn btn-sm btn-ghost" href="/docs/file?p=%s" target="_blank">Posting text</a>' % e(
-                    urllib.parse.quote(os.path.join(rel, "hirdetes.txt")))
-            older = len(os.listdir(os.path.join(d, "korabbi"))) if os.path.isdir(os.path.join(d, "korabbi")) else 0
-            s_ = sent.get(info.get("job_id"))
-            status = ('<span class="badge badge-soft badge-success">Sent %s → %s</span>' % (e(fmt_dt(s_["sent_at"])), e(s_["sent_to"]))
-                      if s_ and s_["sent_at"] else "")
-            jobs_html.append("""<div class="ui-row"><div class="ui-row-main"><div class="ui-row-title">%s %s</div>
-<div class="muted" style="font-size:13px">Generated %s%s · %s · <a href="%s" target="_blank" rel="noopener">posting %s</a></div>
-<div class="ui-btns" style="margin-top:8px">%s</div></div><div>%s</div></div>""" % (
-                e(info.get("title") or jd), status,
-                e(fmt_dt(info.get("generated"))), (" · %d earlier version(s)" % older) if older else "",
-                wm_html(info.get("work_mode") or "unknown"), e(safe_url(info.get("url", ""))), ic("open_in_new"), files,
-                ('<a class="btn btn-sm btn-secondary" href="/cv/%s/package.zip">Zip</a> '
-                 '<a class="btn btn-sm btn-primary" href="/cv/%s">Open</a>' % ((e(urllib.parse.quote(info["job_id"], safe="")),) * 2))
-                if info.get("job_id") else ""))
-        if jobs_html:
-            blocks.append('<section class="ui-section"><header><h2>%s</h2><span class="muted" style="font-size:13px">%d posting%s</span>'
-                          '<a class="btn btn-sm btn-outline" href="/docs/package.zip?company=%s">Download company (zip)</a></header>%s</section>'
-                          % (e(co), len(jobs_html), "" if len(jobs_html) == 1 else "s", e(urllib.parse.quote(co, safe="")),
-                             "".join(jobs_html)))
-    head = """<div class="ui-head"><h1>Documents</h1><p>Every tailored CV, Resume and cover letter, grouped by company. When you regenerate,
-the old version is kept in the <code>korabbi/</code> subfolder. On a Mac: Finder → Go → Connect to Server → <code>%s</code></p>%s</div>""" % (
-        e(smb_path(DOCS_ROOT)), '<div class="ui-btns" style="margin-top:12px"><a class="btn btn-sm btn-secondary" '
-        'href="/docs/package.zip">Download all (zip)</a></div>' if blocks else "")
-    empty = ('<section class="ui-section"><div class="ui-body ui-empty">No documents yet. On a posting in the Jobs list, '
-             'press “CV + Resume” to create the first one.</div></section>')
-    return page("Documents", '<div class="ui">%s%s</div>' % (head, "".join(blocks) or empty))
-
+# ---- the CV profile
 
 def profile_page(flash="", prefill=None):
     current = prefill if prefill is not None else json.dumps(load_profile(), ensure_ascii=False, indent=2)
-    body = """<div class="ui"><div class="ui-head"><h1>CV profile</h1><p>The facts Claude works from: only what is here can go into a CV,
-cover letter or recruiter message. The <code>contact</code> part is never sent to the API; it only goes into the PDF header.</p>
-<div class="ui-btns" style="margin-top:12px"><a class="btn btn-sm btn-primary" href="/base-cv.pdf?photo=1" target="_blank">Base CV with photo (PDF)</a>
-<a class="btn btn-sm btn-outline" href="/base-cv.pdf?photo=0" target="_blank">Base CV without photo (for the US)</a></div></div>
-<section class="ui-section"><header><div><h2>Create it from your existing CV</h2><p class="ui-desc">Claude reads the CV (contact details included)
-and fills in the editor below. Nothing is saved until you check it and press Save. Needs an AI key (Settings → AI).</p></div></header>
-<div class="ui-body"><div class="ui-grid">
-<form class="wide" method="post" action="/profile/import-pdf" enctype="multipart/form-data"><label for="pdf">From a PDF</label>
-<div class="join" style="width:100%%"><input class="file-input join-item" style="flex:1" type="file" id="pdf" name="pdf" accept="application/pdf">
-<button class="btn btn-primary join-item">Read the PDF</button></div></form>
-<form class="wide" method="post" action="/profile/import"><label for="cv_text">…or from text</label>
-<textarea class="textarea" id="cv_text" name="cv_text" rows="5" placeholder="Paste the text of your CV here"></textarea>
-<div style="margin-top:8px"><button class="btn btn-sm btn-primary btn-outline">Read the text</button></div></form>
-</div></div></section>
-<section class="ui-section"><header><div><h2>Editor</h2><p class="ui-desc">JSON: name, headline, contact, summary, skills, experience, languages, objective.</p></div></header>
-<form method="post" action="/profile"><div class="ui-body"><textarea class="textarea ui-mono" name="profile" rows="28" aria-label="CV profile (JSON)">%s</textarea></div>
-<div class="ui-foot"><span class="muted" style="font-size:13px">Saved only when you press Save.</span><button class="btn btn-primary">Save</button></div></form></section></div>""" % (
-        e(current))
-    return page("CV profile", body, flash)
+    own = os.path.isfile(OWN_CV_PATH)
+    own_card = ('<section class="panel"><h2>Saját önéletrajz</h2><div class="record"><div class="grow"><b>Feltöltött eredeti PDF</b>'
+                '<small>Változtatás nélkül küldhető.</small></div><div class="bar"><a class="btn" href="/own-cv.pdf" target="_blank">PDF ↓</a>'
+                '<form method="post" action="/profile/own-cv/delete" data-confirm="Törlöd a feltöltött eredeti PDF-et? A profil adatai '
+                'megmaradnak." data-ok="Törlés" data-danger><button class="btn btn-danger">Törlés</button></form></div></div></section>') if own else ""
+    reader = ("A Claude elolvassa az önéletrajzot (az elérhetőségekkel együtt), és előkészíti a mezőket." if has_ai() else
+              "A mezőket egyszerű szabályok töltik ki a szövegből, AI nélkül, ezért minden mezőt ellenőrizz.")
+    importer = ('<section class="panel"><h2>Adatok beolvasása</h2><p class="muted">%s A beolvasott adatok csak a jóváhagyásod és a '
+                'Mentés után kerülnek a profilba. A feltöltött PDF eredetiben is megmarad, hogy küldhesd.</p>'
+                '<form method="post" action="/profile/import-pdf" enctype="multipart/form-data" class="field">'
+                '<label for="pdf">PDF fájlból (legfeljebb 10 MB)</label><input class="file-input" type="file" id="pdf" name="pdf" '
+                'accept="application/pdf"><button class="btn" style="margin-top:8px">PDF beolvasása</button></form>'
+                '<form method="post" action="/profile/import" class="field"><label for="cv_text">…vagy beillesztett szövegből</label>'
+                '<textarea class="textarea" id="cv_text" name="cv_text" rows="6" placeholder="Illeszd be ide az önéletrajz szövegét"></textarea>'
+                '<button class="btn" style="margin-top:8px">Szöveg beolvasása</button></form>'
+                '<p class="muted" id="import_note" role="status" aria-live="polite"></p><div id="import_review" class="notice" hidden></div>'
+                '</section>') % reader
+    body = ('<div data-tabs><div class="seg js-only" role="tablist" aria-label="Önéletrajz nézetei">'
+            '<button type="button" role="tab" data-tab="tab_form" aria-selected="true">Profil</button>'
+            '<button type="button" role="tab" data-tab="tab_import">Import és PDF</button>'
+            '<button type="button" role="tab" data-tab="tab_json">JSON</button></div>'
+            '<div id="tab_form" class="col js-only"><section class="panel"><h2>Szakmai profil</h2><div id="profile_form" class="col"></div>'
+            '<div class="bar"><button type="button" class="btn btn-primary" id="profile_save">Mentés</button>'
+            '<span class="muted" id="profile_state" role="status">Csak a Mentés gombbal mentődik.</span></div></section></div>'
+            '<div id="tab_import" class="col">%s%s</div>'
+            '<div id="tab_json" class="col"><section class="panel"><h2>Strukturált profil</h2><p class="muted">Mezők: name, headline, '
+            'contact, summary, skills, experience, languages, objective. Az egyéb mezők is megmaradnak.</p>'
+            '<form method="post" action="/profile" id="profile_json"><textarea class="textarea ui-mono" name="profile" rows="28" '
+            'aria-label="Önéletrajzprofil (JSON)"%s>%s</textarea><button class="btn btn-primary" style="margin-top:12px">Ellenőrzés és mentés'
+            '</button></form></section></div></div>') % (
+        importer, own_card, ' data-preview="1"' if prefill is not None else "", e(current))
+    actions = ('<a class="btn" href="/base-cv.pdf?photo=1" target="_blank">Alap CV fotóval</a>'
+               '<a class="btn" href="/base-cv.pdf?photo=0" target="_blank">Alap CV fotó nélkül</a>')
+    return page("Önéletrajzom", body + script("profile"), flash, actions=actions,
+                lead="Ebből készülnek a dokumentumaid: csak az kerülhet CV-be, kísérőlevélbe vagy üzenetbe, ami itt szerepel. "
+                     "Az elérhetőségek nem kerülnek AI-hoz, csak a PDF fejlécébe.")

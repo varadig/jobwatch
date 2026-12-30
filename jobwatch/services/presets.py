@@ -116,7 +116,7 @@ def active_set(cfg):
 
 
 def preset_label(key):
-    return "%s (template)" % key[4:] if (key or "").startswith("tpl:") else key
+    return "%s (sablon)" % key[4:] if (key or "").startswith("tpl:") else key
 
 
 def search_profiles(cfg):

@@ -88,22 +88,22 @@ FOURDAY_MODE = {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite", "on-
 
 # Why a posting's work mode is not known: code -> (short text on the card, full explanation in the menu)
 UNKNOWN_WHY = {
-    "pending": ("not checked yet",
-                "Not checked yet: it is checked in the background right after the refresh."),
-    "li_wait": ("LinkedIn hides it, text not downloaded yet",
-                "LinkedIn shows the work mode only to logged-in users, so it is not in what jobwatch can read. "
-                "The posting text is still being downloaded (LinkedIn limits how fast); the text is checked once it arrives."),
-    "li_hidden": ("LinkedIn hides it, text doesn't say",
-                  "LinkedIn shows the work mode only to logged-in users, and the posting text does not state it either "
-                  "(checked by the rules%s). Set it here, or let a LinkedIn job alert e-mail bring it: those state the mode."),
-    "board_none": ("%s doesn't give it",
-                   "%s does not state the work mode for this posting, and the text does not say it either (checked by the rules%s)."),
-    "mail_none": ("the e-mail doesn't say",
-                  "The alert e-mail did not state the work mode for this posting, and there is no posting text to check."),
-    "no_text": ("no posting text",
-                "The source gives no posting text, so there is nothing to check."),
-    "text_none": ("the text doesn't say",
-                  "The posting text does not state the work mode (checked by the rules%s)."),
+    "pending": ("még nincs ellenőrizve",
+                "Még nincs ellenőrizve: a frissítés után a háttérben történik meg."),
+    "li_wait": ("a LinkedIn elrejti, a szöveg még nincs letöltve",
+                "A LinkedIn csak bejelentkezve mutatja a munkarendet, ezért a jobwatch számára nem olvasható. "
+                "A hirdetés szövege még letöltés alatt van (a LinkedIn korlátozza a sebességet); megérkezése után ellenőrizzük."),
+    "li_hidden": ("a LinkedIn elrejti, a szöveg nem írja",
+                  "A LinkedIn csak bejelentkezve mutatja a munkarendet, és a hirdetés szövege sem írja "
+                  "(a szabályok%s ellenőrizték). Állítsd be itt, vagy egy LinkedIn állásértesítő e-mail is hozhatja: abban szerepel."),
+    "board_none": ("%s nem adja meg",
+                   "%s nem adja meg a munkarendet ennél a hirdetésnél, és a szöveg sem írja (a szabályok%s ellenőrizték)."),
+    "mail_none": ("az e-mail nem írja",
+                  "Az értesítő e-mail nem adta meg a munkarendet, és nincs ellenőrizhető hirdetésszöveg."),
+    "no_text": ("nincs hirdetésszöveg",
+                "A forrás nem ad hirdetésszöveget, így nincs mit ellenőrizni."),
+    "text_none": ("a szöveg nem írja",
+                  "A hirdetés szövege nem adja meg a munkarendet (a szabályok%s ellenőrizték)."),
 }
 
 
@@ -114,8 +114,8 @@ def unknown_reason(r):
     linkedin = (r.get("urlkey") or "").startswith("li:") or r.get("source") == "linkedin"
     if not code:  # not checked yet: say what it is waiting for
         code = "li_wait" if linkedin and not (r.get("description") or "") else "pending"
-    by = {"claude": " and Claude", "claude_off": "; Claude is turned off in Settings", "no_key": "; no AI key",
-          "claude_error": "; Claude could not be reached", "": ""}.get(extra, "")
+    by = {"claude": " és a Claude", "claude_off": "; a Claude ki van kapcsolva a Beállításokban", "no_key": "; nincs AI-kulcs",
+          "claude_error": "; a Claude nem volt elérhető", "": ""}.get(extra, "")
     board = SOURCES_INFO.get(r.get("source"), (r.get("source") or "",))[0]
     short, long_ = UNKNOWN_WHY.get(code, UNKNOWN_WHY["pending"])
     if code == "board_none":
@@ -126,14 +126,14 @@ def unknown_reason(r):
 def mode_why(r):
     src, note = r.get("mode_src") or "", r.get("mode_note") or ""
     if src == "manual":
-        return "Set by you."
+        return "Te állítottad be."
     if src in ("source", "page"):
-        return "Exact, %s." % (note or "from the source")
+        return "Pontos adat: %s." % (note or "a forrásból")
     if src == "text":
-        return "From the posting text: %s" % note
+        return "A hirdetés szövegéből: %s" % note
     if src == "claude":
-        return "Claude read the posting: %s" % note
+        return "A Claude olvasta ki a hirdetésből: %s" % note
     if (r.get("work_mode") or "unknown") == "unknown":
         long_ = unknown_reason(r)[1]
-        return long_ if "Set it here" in long_ else long_ + " You can set it here."
-    return "From the posting text."
+        return long_ if "Állítsd be itt" in long_ else long_ + " Itt beállíthatod."
+    return "A hirdetés szövegéből."

@@ -70,17 +70,17 @@ def add_job_by_link(url):
     """Adds the posting behind url to the list (source "manual"). Returns (job id, message)."""
     url = (url or "").strip()
     if not re.match(r"^https?://", url):
-        return None, "Paste the full link of the posting (https://…)."
+        return None, "Illeszd be a hirdetés teljes hivatkozását (https://…)."
     with database.connect() as con:
         row = con.execute("SELECT id, dup_of FROM jobs WHERE urlkey=? LIMIT 1", (url_key(url),)).fetchone()
         if row:
-            return row["dup_of"] or row["id"], "This posting is already in the list."
+            return row["dup_of"] or row["id"], "Ez a hirdetés már a listában van."
     try:
         it = job_from_page(url)
     except Exception as ex:
-        return None, "Could not read the page: %s" % ex
+        return None, "Az oldal nem olvasható: %s" % ex
     if not it["title"]:
-        return None, "The page has no readable posting (it may need a login). Copy its text into the CV page instead."
+        return None, "Az oldalon nincs olvasható hirdetés (lehet, hogy bejelentkezést kér). Másold be a szövegét a dokumentum oldalon."
     with config_store.lock:
         cfg = config_store.load()
     sc, hits = score_job(cfg, it)
@@ -95,7 +95,7 @@ def add_job_by_link(url):
         same = JobRepository(con).find_duplicate(it["title"], it["company"], it["url"])
         if same:
             JobRepository(con).merge_into(same, "manual", it)
-            return same["id"], "This posting is already in the list (from %s)." % SOURCES_INFO.get(same["source"], (same["source"],))[0]
+            return same["id"], "Ez a hirdetés már a listában van (forrás: %s)." % SOURCES_INFO.get(same["source"], (same["source"],))[0]
         con.execute("INSERT INTO jobs(id,source,title,company,location,url,posted,description,score,matched,dupkey,"
                     "first_seen,last_seen,status,notified,work_mode,urlkey,mode_src,mode_note) "
                     "VALUES(?,'manual',?,?,?,?,?,?,?,?,?,?,?,'new',1,?,?,?,?)",
@@ -104,7 +104,7 @@ def add_job_by_link(url):
     if wm == "unknown":
         threading.Thread(target=enrich_work_modes, args=(cfg,), daemon=True).start()
     threading.Thread(target=fetch_logos, daemon=True).start()
-    return jid, "Added: %s (%d points)." % (it["title"][:80], sc)
+    return jid, "Hozzáadva: %s (%d pont)." % (it["title"][:80], sc)
 
 
 class _CleanHTML(__import__("html.parser").parser.HTMLParser):

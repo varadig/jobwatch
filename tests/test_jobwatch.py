@@ -4,10 +4,12 @@ import importlib
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.parse
 import urllib.request
@@ -137,23 +139,16 @@ class DocumentsBundle(unittest.TestCase):
 
 
 class Markup(unittest.TestCase):
-    def test_known_classes_become_daisyui_components(self):
-        out = components.daisify('<div class="card">x</div><span class="badge">b</span><button class="primary sm">go</button>')
-        self.assertIn('class="card bg-base-100 shadow-sm"', out)
-        self.assertIn('class="badge badge-soft badge-primary"', out)
-        self.assertIn('class="btn btn-primary btn-sm"', out)
+    def test_pages_are_hungarian_and_set_the_theme_before_the_stylesheet(self):
+        h = components.page("X", "<p>x</p>")
+        self.assertIn('<html lang="hu"', h)
+        self.assertLess(h.index('localStorage.getItem("jw-theme")'), h.index("css/app.css"))
+        self.assertIn('data-theme-set="dark"', h)
+        self.assertNotIn("cdn.jsdelivr.net", h)   # daisyUI is served from here
 
-    def test_bare_form_controls_get_base_classes(self):
-        out = components.daisify('<button>x</button><input name="q"><select name="s"></select><textarea></textarea>'
-                          '<input type="checkbox" name="c">')
-        self.assertIn('<button class="btn btn-sm">', out)
-        self.assertIn('<input class="input input-sm" name="q">', out)
-        self.assertIn('<select class="select select-sm"', out)
-        self.assertIn('<textarea class="textarea">', out)
-        self.assertIn('<input class="checkbox checkbox-sm" type="checkbox"', out)
-
-    def test_unknown_classes_are_kept(self):
-        self.assertIn('class="job st-new"', components.daisify('<li class="job st-new">'))
+    def test_navigation_marks_the_current_page(self):
+        for path, href in (("/", "/"), ("/job/x", "/"), ("/cv/x", "/docs"), ("/interviews/3", "/interviews")):
+            self.assertEqual(components.active_item(path), href)
 
 
 class Scoring(unittest.TestCase):
@@ -219,6 +214,50 @@ class CvDefaults(unittest.TestCase):
         for key in ("name", "headline", "contact", "summary", "skills", "experience", "languages", "objective"):
             self.assertIn(key, cvgen.DEFAULT_PROFILE)
         self.assertEqual(cvgen.DEFAULT_PROFILE["name"], "Your Name")
+
+
+class Redesign(unittest.TestCase):
+    """The Jobs list's state counts, paging and preview; the hand edit split into the three documents."""
+
+    def setUp(self):
+        database.init()
+        database.migrate()
+        with database.connect() as con:
+            con.execute("DELETE FROM jobs")
+            for i in range(301):
+                con.execute("INSERT INTO jobs(id,source,title,company,url,score,status,first_seen,work_mode) "
+                            "VALUES(?,'rss',?,'Acme','u',9,?,'2026-11-25','remote')",
+                            ("rss:%03d" % i, "Dev %03d" % i, "saved" if i < 2 else "new"))
+
+    def tearDown(self):
+        with database.connect() as con:
+            con.execute("DELETE FROM jobs")
+
+    def tab(self, h, state):
+        return int(re.search(r'status=%s[^"]*"[^>]*>[^<]* <b>(\d+)</b>' % state, h).group(1))
+
+    def test_every_state_counts_what_its_tab_shows(self):
+        q = {"work": "all", "min": "0", "q": "Dev 00"}
+        h = jobs_view.jobs_page(q)
+        self.assertEqual((self.tab(h, "active"), self.tab(h, "new"), self.tab(h, "saved")), (10, 8, 2))
+        self.assertEqual(jobs_view.jobs_page(dict(q, status="saved")).count('<article class="job '), 2)
+
+    def test_the_list_is_paged_after_300(self):
+        h = jobs_view.jobs_page({"work": "all", "min": "0"})
+        self.assertIn("300 megjelenítve · 301 találat", h)
+        second = jobs_view.jobs_page({"work": "all", "min": "0", "p": "2"})
+        self.assertEqual(second.count('<article class="job '), 1)
+
+    def test_preview_does_not_mark_seen(self):
+        jobs_view.job_detail_html("rss:005", modal=True, mark=False)
+        with database.connect() as con:
+            self.assertEqual(con.execute("SELECT status FROM jobs WHERE id='rss:005'").fetchone()[0], "new")
+
+    def test_hand_edit_parts_are_joined_without_losing_fields(self):
+        from jobwatch.web.controllers.documents import edited_data
+        data = json.loads(edited_data({"data_cv": '{"headline": "h", "extra": 1}', "data_resume": '{"summary": "s"}',
+                                       "data_letter": "a\r\nb"}))
+        self.assertEqual(data, {"headline": "h", "extra": 1, "resume": {"summary": "s"}, "cover_letter": "a\nb"})
 
 
 if __name__ == "__main__":
@@ -322,6 +361,48 @@ class CvImport(unittest.TestCase):
 
     def test_schema_requires_the_fields_the_profile_needs(self):
         self.assertTrue({"name", "experience", "contact"} <= set(cvgen.PROFILE_SCHEMA["required"]))
+
+
+class WithoutAi(unittest.TestCase):
+    CV = """Jane Doe
+Senior Unity Developer
+jane@example.com | +36 30 123 4567 | linkedin.com/in/janedoe
+Experience
+Acme Games | Lead Developer
+2019 – present
+- Shipped two mobile games
+Beta Kft, Developer, 2015 - 2019
+- UI systems
+Skills
+Engines: Unity, Godot
+Languages
+English, Hungarian
+"""
+
+    def test_cv_text_is_parsed_into_the_profile(self):
+        with mock.patch.object(documents, "llm_for", lambda cfg: llm.Llm()):
+            prof = json.loads(documents.profile_from_cv_text(self.CV))
+        self.assertEqual(prof["name"], "Jane Doe")
+        self.assertEqual(prof["contact"]["email"], "jane@example.com")
+        self.assertEqual(prof["contact"]["phone"], "+36 30 123 4567")
+        self.assertEqual([x["period"] for x in prof["experience"]], ["2019 – present", "2015 - 2019"])
+        self.assertEqual(prof["experience"][0]["heading"], "Acme Games | Lead Developer")
+        self.assertEqual(prof["experience"][0]["bullets"], ["Shipped two mobile games"])
+        self.assertEqual(prof["skills"], [{"group": "Engines", "items": ["Unity", "Godot"]}])
+        self.assertEqual(prof["languages"], "English, Hungarian")
+
+    def test_text_without_headings_keeps_every_line(self):
+        prof = cvgen.profile_from_text(None, "Jane Doe\nDeveloper\nMade games at Acme")
+        self.assertEqual(prof["experience"][0]["bullets"], ["Made games at Acme"])
+
+    def test_documents_and_message_come_from_the_profile(self):
+        prof = cvgen.DEFAULT_PROFILE
+        job = {"title": "Developer", "company": "Acme"}
+        data = cvgen.untailored(prof, job)
+        self.assertTrue(set(cvgen.SCHEMA["required"]) <= set(data))
+        msg = cvgen.outreach_template(prof, {"name": "Anna Kovacs"}, job, "linkedin_note", "en")
+        self.assertIn("Anna", msg["message"])
+        self.assertLessEqual(len(msg["message"]), 300)
 
 
 class LinkedInEnrichment(unittest.TestCase):
@@ -565,10 +646,10 @@ class Outreach(unittest.TestCase):
         config_store.save(cfg)
         fake = lambda *a, **k: {"subject": "", "message": "Hello %s" % a[2]["name"], "_model": "m"}
         with mock.patch.object(cvgen, "outreach_message", fake):
-            self.assertIn("mutual connection", outreach.outreach_create({"recruiters": "Anna", "channel": "linkedin_intro"}))
+            self.assertIn("közös ismerős", outreach.outreach_create({"recruiters": "Anna", "channel": "linkedin_intro"}))
             msg = outreach.outreach_create({"recruiters": "Anna | TA @ X | https://www.linkedin.com/in/anna/\nBob",
                                        "channel": "linkedin_note"})
-            self.assertEqual(msg, "Writing 2 message(s)…")
+            self.assertEqual(msg, "2 üzenet készül…")
             for t in [t for t in threading.enumerate() if t.name != "MainThread" and t.daemon]:
                 t.join(5)
         with database.connect() as con:
@@ -576,21 +657,21 @@ class Outreach(unittest.TestCase):
         self.assertEqual([(r["status"], r["message"]) for r in rows[-2:]], [("draft", "Hello Anna"), ("draft", "Hello Bob")])
         html = outreach_view.outreach_page({})
         self.assertIn("Hello Anna", html)
-        self.assertIn("Open profile", html)
+        self.assertIn("Profil megnyitása", html)
         oid = rows[-2]["id"]
-        self.assertEqual(outreach.outreach_action(oid, {"act": "save", "message": "edited"}), "Saved.")
-        self.assertIn("Marked as sent", outreach.outreach_action(oid, {"act": "sent", "message": "edited"}))
+        self.assertEqual(outreach.outreach_action(oid, {"act": "save", "message": "edited"}), "Mentve.")
+        self.assertIn("Elküldöttnek jelölve", outreach.outreach_action(oid, {"act": "sent", "message": "edited"}))
         html = outreach_view.outreach_page({})
-        self.assertIn("1 sent", html)
-        self.assertEqual(html.count("<dialog") - html.count('<dialog id="clear_dlg"'), 1)  # + the clear-cache one on every page
-        self.assertEqual(outreach.outreach_action(oid, {"act": "unsent"}), "Moved back to drafts.")
-        self.assertNotIn("<dialog", outreach_view.outreach_page({}).replace(components.CLEAR_DIALOG, ""))
+        self.assertIn("Elküldve <b>1</b>", html)
+        self.assertIn('value="unsent"', html)   # a sent message can go back to the drafts
+        self.assertEqual(outreach.outreach_action(oid, {"act": "unsent"}), "Visszakerült a piszkozatok közé.")
+        self.assertNotIn('value="unsent"', outreach_view.outreach_page({}))
         outreach.outreach_action(oid, {"act": "sent"})
         with database.connect() as con:
             r = con.execute("SELECT status, message, sent_at FROM outreach WHERE id=?", (oid,)).fetchone()
         self.assertEqual((r["status"], r["message"]), ("sent", "edited"))
         self.assertTrue(r["sent_at"])
-        self.assertEqual(outreach.outreach_action(oid, {"act": "delete"}), "Deleted.")
+        self.assertEqual(outreach.outreach_action(oid, {"act": "delete"}), "Törölve.")
 
 
 class OutreachForm(unittest.TestCase):
@@ -771,7 +852,7 @@ class Logos(unittest.TestCase):
     def test_initials_when_there_is_no_logo(self):
         h = components.logo_html("Kolibri Games GmbH", {})
         self.assertIn(">KG</span>", h)
-        self.assertIn("hsl(", h)
+        self.assertIn('class="mark"', h)
         self.assertEqual(h, components.logo_html("Kolibri Games GmbH", {}))  # same colour every time
 
 
@@ -921,7 +1002,7 @@ class AddByLink(unittest.TestCase):
         self.assertIn("idle games", r["description"])
         self.assertEqual(r["work_mode"], "remote")
         self.assertEqual(logo["url"], "https://cdn.example/k.png")
-        self.assertEqual((again, msg2), (jid, "This posting is already in the list."))
+        self.assertEqual((again, msg2), (jid, "Ez a hirdetés már a listában van."))
 
     def test_bad_link(self):
         self.assertEqual(postings.add_job_by_link("not a link")[0], None)
@@ -965,7 +1046,9 @@ class Duplicates(unittest.TestCase):
         self.assertEqual(rows[0]["source"], "linkedin")
         self.assertEqual(sorted(rows[0]["also_sources"].split(",")), ["flexa", "mail"])
         self.assertEqual(rows[0]["description"], "Full text")   # filled in from the other source
-        self.assertIn("also on", jobs_view.jobs_page({"work": "all", "min": "-99"}))
+        with database.connect() as con:
+            kept = con.execute("SELECT id FROM jobs WHERE dup_of IS NULL").fetchone()[0]
+        self.assertIn("Itt is megjelent", jobs_view.job_detail_html(kept, mark=False)[1])
 
     def test_existing_duplicates_are_hidden_keeping_the_one_worked_on(self):
         with database.connect() as con:
@@ -1105,20 +1188,20 @@ class UnknownReasons(unittest.TestCase):
     def test_reason_shown_for_each_case(self):
         base = {"id": "x", "work_mode": "unknown", "mode_src": None}
         cases = [
-            (dict(base, source="linkedin", urlkey="li:1", description=""), "LinkedIn hides it, text not downloaded yet"),
+            (dict(base, source="linkedin", urlkey="li:1", description=""), "a LinkedIn elrejti, a szöveg még nincs letöltve"),
             (dict(base, source="linkedin", urlkey="li:1", description="long text", mode_note="?li_hidden|claude"),
-             "LinkedIn hides it, text doesn't say"),
-            (dict(base, source="flexa", urlkey="u", description="", mode_note="?board_none|"), "Flexa doesn't give it"),
-            (dict(base, source="mail", urlkey="u", description="", mode_note="?mail_none|"), "the e-mail doesn't say"),
-            (dict(base, source="rss", urlkey="u", description="some text"), "not checked yet"),
+             "a LinkedIn elrejti, a szöveg nem írja"),
+            (dict(base, source="flexa", urlkey="u", description="", mode_note="?board_none|"), "Flexa nem adja meg"),
+            (dict(base, source="mail", urlkey="u", description="", mode_note="?mail_none|"), "az e-mail nem írja"),
+            (dict(base, source="rss", urlkey="u", description="some text"), "még nincs ellenőrizve"),
         ]
         for r, short in cases:
             self.assertEqual(workmode.unknown_reason(r)[0], short)
-            self.assertIn(textutil.e(short), components.mode_picker(r))
+            self.assertIn(textutil.e(short[1:]), components.mode_picker(r))
         long_ = workmode.unknown_reason(cases[1][0])[1]
-        self.assertIn("rules and Claude", long_)
-        self.assertNotIn("· ", components.mode_picker(dict(base, source="linkedin", urlkey="li:1", description="", mode_src="manual",
-                                                     work_mode="remote")).split("</summary>")[0].replace("▾", ""))
+        self.assertIn("szabályok és a Claude", long_)
+        self.assertIn("Te állítottad be.", components.mode_picker(dict(base, source="linkedin", urlkey="li:1", description="",
+                                                                      mode_src="manual", work_mode="remote")))
 
     def test_linkedin_waiting_for_text_is_not_marked_checked_and_reasons_are_stored(self):
         from unittest import mock
@@ -1270,7 +1353,7 @@ class Presets(unittest.TestCase):
         with mock.patch.object(settings, "search_again", lambda: calls.append(1) or 0):
             msg = settings.preset_action({"preset_add": "tpl:game-designer"})
             self.assertEqual(calls, [])
-            self.assertIn("until you press Save", msg)
+            self.assertIn("a Mentés gombig", msg)
             self.assertTrue(refresh.search_pending(self.cfg()))
             settings.save_settings(self.form(), apply=False)       # the test buttons
             self.assertEqual(calls, [])
@@ -1296,7 +1379,7 @@ class Presets(unittest.TestCase):
         settings.preset_action({"preset_add": "tpl:game-designer"})
         before = search_signature(self.cfg())
         self.assertEqual(self.cfg()["combined_presets"], ["tpl:game-designer"])
-        self.assertIn("template", settings.preset_action({"preset_edit": "tpl:game-designer"}))
+        self.assertIn("sablon", settings.preset_action({"preset_edit": "tpl:game-designer"}))
         c = self.cfg()
         self.assertEqual((c["active_preset"], c["combined_presets"]), ("tpl:game-designer", ["My search"]))
         self.assertIn("game designer", c["scoring"]["interests"])           # its settings fill the form
@@ -1326,10 +1409,10 @@ class Presets(unittest.TestCase):
 
     def test_only_and_remove(self):
         settings.preset_action({"preset_add": "tpl:game-designer"})
-        self.assertIn("only", settings.preset_action({"preset_only": "tpl:game-designer"}))
+        self.assertIn("Csak a(z)", settings.preset_action({"preset_only": "tpl:game-designer"}))
         c = self.cfg()
         self.assertEqual((c["active_preset"], c["combined_presets"]), ("tpl:game-designer", []))
-        self.assertIn("At least one", settings.preset_action({"preset_remove": "tpl:game-designer"}))
+        self.assertIn("Legalább egy", settings.preset_action({"preset_remove": "tpl:game-designer"}))
         settings.preset_action({"preset_add": "My search"})
         settings.preset_action({"preset_remove": "tpl:game-designer"})        # the edited one: editing moves on
         c = self.cfg()
@@ -1346,10 +1429,10 @@ class Presets(unittest.TestCase):
 
     def test_delete(self):
         settings.preset_action(self.form(preset_do="save", preset_name="Other"))
-        self.assertIn("Switch to another", settings.preset_action({"preset_del": "Other"}))   # being edited
+        self.assertIn("Előbb válts", settings.preset_action({"preset_del": "Other"}))   # being edited
         settings.preset_action({"preset_add": "My search"})
         settings.preset_action({"preset_edit": "My search"})
-        self.assertIn("deleted", settings.preset_action({"preset_del": "Other"}))
+        self.assertIn("törölve", settings.preset_action({"preset_del": "Other"}))
         c = self.cfg()
         self.assertNotIn("Other", c["presets"])
         self.assertNotIn("Other", c["combined_presets"])
@@ -1366,14 +1449,14 @@ class Presets(unittest.TestCase):
         self.assertIn("game designer", terms)
         sc, hits = score_job(c, job)
         self.assertGreater(sc, alone)
-        self.assertEqual(hits[0], "◆game-designer (template)")
+        self.assertEqual(hits[0], "◆game-designer (sablon)")
         self.assertEqual(score_job(c, {"title": "Unity Developer", "location": "", "description": ""})[1][0], "◆My search")
 
     def test_settings_page_shows_the_controls(self):
         settings.preset_action({"preset_add": "tpl:game-designer"})
         h = settings_view.settings_page()
         for x in ('name="preset_edit" value="tpl:game-designer"', 'name="preset_only" value="My search"',
-                  'name="preset_remove"', 'name="preset_add"', "Editing: My search"):
+                  'name="preset_remove"', 'name="preset_add"', "Szerkesztett keresés: My search"):
             self.assertIn(x, h)
         self.assertNotIn("preset_pick", h)
 
@@ -1550,24 +1633,24 @@ class ManualModeAndDetailPage(unittest.TestCase):
     def test_unknown_cards_offer_quick_buttons(self):
         with database.connect() as con:
             r = dict(con.execute("SELECT * FROM jobs WHERE id='rss:5'").fetchone())
-        self.assertIn('class="wm-quick"', components.mode_quick(r))
+        self.assertIn('class="wm-quick bar"', components.mode_quick(r))
         self.assertEqual(components.mode_quick(dict(r, work_mode="remote")), "")
 
     def test_why_this_score_is_chips_on_the_list(self):
         h = jobs_view.why_chips("unity, junior(-3), 📍budapest(+2), <b>x</b>")
-        self.assertIn('class="hit pos" title="Found in the title or the description">unity</span>', h)
+        self.assertIn('class="hit pos" title="A címben vagy a leírásban szerepel">unity</span>', h)
         self.assertIn('class="hit neg"', h)
         self.assertIn('junior<b class="pts">-3</b>', h)
         self.assertIn('budapest<b class="pts">+2</b>', h)
         self.assertNotIn("<b>x</b>", h)   # escaped
-        self.assertIn("no matching terms", jobs_view.why_chips(""))
+        self.assertIn("Nincs egyező kifejezés", jobs_view.why_chips(""))
         jobs = jobs_view.jobs_page({"work": "all", "min": "-99", "status": "all"})
-        self.assertIn('class="why-hits"', jobs)
-        self.assertNotIn("Why this score?</summary>", jobs)
+        self.assertNotIn('class="why-hits"', jobs)   # the reasons belong to the detail
+        self.assertIn('class="why-hits"', jobs_view.job_detail_html("rss:5", mark=False)[1])
 
     def test_detail_page_marks_seen_and_shows_the_text(self):
         h = jobs_view.job_page("rss:5", "/?work=all")
-        self.assertIn('<h1 id="jd-title">Unity Dev</h1>', h)
+        self.assertIn('<h1 id="jd-title" tabindex="-1">Unity Dev</h1>', h)
         self.assertIn("We use Unity.", h)
         self.assertIn('href="/?work=all"', h)
         self.assertIn("/job/rss%3A5/preview", h)
@@ -1580,7 +1663,7 @@ class ManualModeAndDetailPage(unittest.TestCase):
         self.assertNotIn("Back to the list", h)
         self.assertIn('name="next"', h)
         jobs = jobs_view.jobs_page({"work": "all", "min": "-99", "status": "all"})
-        self.assertIn('<dialog id="job_dlg"', jobs)
+        self.assertIn('id="job_detail"', jobs)
         self.assertIn('data-href="/job/rss%3A5"', jobs)
 
     def test_posting_html_is_cleaned(self):
@@ -1683,6 +1766,25 @@ class OptionalBoards(unittest.TestCase):
             self.assertFalse(source.keeps(["unity"], data))
         self.assertTrue(registry.BY_KEY["remotegamejobs"].keeps(["unity"], data))   # a game board: the description counts
         self.assertEqual(registry.BY_KEY["meetfrank"].search_filter(cfg), [])       # optional: off in Settings
+
+
+class LiveUpdates(unittest.TestCase):
+    def test_pages_poll_in_the_background_instead_of_reloading(self):
+        h = components.page("X", "", refresh=3)
+        self.assertIn('<body data-poll="3">', h)
+        self.assertIn("js/live.js", h)
+        self.assertNotIn("location.reload", h)
+        self.assertIn('id="jw_running" data-live', h)
+
+    def test_profile_import_runs_in_the_background(self):
+        from jobwatch.web.views.documents import profile_page
+        h = profile_page()
+        self.assertIn("js/profile.js", h)
+        self.assertIn('id="import_note"', h)
+
+    def test_progress_container_is_there_when_idle(self):
+        with mock.patch.dict(state.STATE, {"progress": None, "enrich": None}):
+            self.assertIn('id="jw_progress" data-live', components.progress_html())
 
 
 class HeaderRefreshMenu(unittest.TestCase):
@@ -1840,7 +1942,7 @@ class Interviews(unittest.TestCase):
         mails = [("<m1>", "anna@acme.com", "Invitation: Interview", "", msg)]
         with mock.patch.object(config_store, "load", lambda: cfg), mock.patch.object(mailboxes, "read_interview_mails", lambda c: (mails, [])), \
                 mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}), mock.patch.object(mailboxes, "notify_interview", lambda *a: None):
-            self.assertIn("1 new interview", mailboxes.scan_interview_mails())
+            self.assertIn("1 új interjú", mailboxes.scan_interview_mails())
             with database.connect() as con:
                 r = con.execute("SELECT * FROM interviews").fetchone()
             self.assertEqual((r["source"], r["uid"], r["minutes"], r["place"]),
@@ -1849,7 +1951,7 @@ class Interviews(unittest.TestCase):
             cancel = mail_with("Canceled: Interview", "anna@acme.com", "Cancelled.",
                                ICS_INVITE.replace("METHOD:REQUEST", "METHOD:CANCEL"), "<m2>")
             mails[:] = [("<m2>", "anna@acme.com", "Canceled: Interview", "", cancel)]
-            self.assertIn("1 changed", mailboxes.scan_interview_mails())
+            self.assertIn("1 módosult", mailboxes.scan_interview_mails())
             with database.connect() as con:
                 self.assertEqual(con.execute("SELECT status FROM interviews").fetchone()["status"], "cancelled")
                 self.assertEqual(con.execute("SELECT COUNT(*) c FROM interview_mail_seen").fetchone()["c"], 2)
@@ -1961,7 +2063,7 @@ class InterviewMailboxes(unittest.TestCase):
                 pass
         with mock.patch.object(mailboxes, "imap_open", lambda mb: FakeImap()), mock.patch.object(ivloop, "scan_interview_mails", lambda: None), mock.patch.object(mailboxes, "scan_interview_mails", lambda: None):
             msg = mailboxes.mailbox_book.add("varadi.gabor@icloud.com", "abcd efgh ijkl mnop")
-        self.assertIn("added", msg)
+        self.assertIn("hozzáadva", msg)
         mb = self.cfg["interviews"]["mailboxes"][0]
         self.assertEqual((mb["host"], mb["password"], mb["folder"]), ("imap.mail.me.com", "abcdefghijklmnop", "INBOX"))
         boxes = mailboxes.interview_mailboxes(self.cfg)
@@ -1974,8 +2076,8 @@ class InterviewMailboxes(unittest.TestCase):
             raise Exception("b'[AUTHENTICATIONFAILED] Authentication failed.'")
         with mock.patch.object(mailboxes, "imap_open", refuse):
             msg = mailboxes.mailbox_book.add("other@icloud.com", "x")
-        self.assertIn("Nothing was saved", msg)
-        self.assertIn("app password", msg)
+        self.assertIn("Semmit nem mentettünk", msg)
+        self.assertIn("alkalmazásjelszó", msg)
         self.assertEqual(len(self.cfg["interviews"]["mailboxes"]), 1)
         mailboxes.mailbox_book.remove(mb["id"])
         self.assertEqual(self.cfg["interviews"]["mailboxes"], [])
@@ -2029,15 +2131,15 @@ class InterviewDialog(unittest.TestCase):
             iid = InterviewRepository(con).add("Dialog Co", "Dev", datetime(2030, 12, 3, 14, 0).astimezone())
             con.execute("UPDATE interviews SET research_status='running' WHERE id=?", (iid,))
         page_ = interviews_view.interviews_page({})
-        self.assertIn('<dialog id="iv_dlg"', page_)
+        self.assertIn('id="iv_pane"', page_)
         self.assertIn('data-href="/interviews/%d"' % iid, page_)
-        self.assertIn('<div id="iv_lists">', page_)
+        self.assertIn('id="iv_lists"', page_)
         part = interviews_view.interview_page(iid, modal=True)
         self.assertNotIn("<html", part)
-        self.assertNotIn('href="/interviews" style', part)     # no back link in the dialog
+        self.assertNotIn('href="/interviews">', part)     # no back link in the panel
         self.assertIn('data-running="1"', part)                # it reloads itself while researching
         self.assertIn('id="iv-title"', part)
-        self.assertIn("not here any more", interviews_view.interview_page(999999, modal=True))
+        self.assertIn("már nincs meg", interviews_view.interview_page(999999, modal=True))
         with database.connect() as con:
             con.execute("DELETE FROM interviews WHERE id=?", (iid,))
 
@@ -2156,9 +2258,72 @@ class ModelRouter(unittest.TestCase):
 
     def test_settings_keep_a_key_left_empty_and_the_ai_form_is_saved(self):
         cfg = {"deepseek_api_key": "old"}
-        self.assertIn("Save and test the AI connection", settings_view.settings_page())
+        self.assertIn("Mentés és AI-kapcsolat tesztje", settings_view.settings_page())
         out = llm.llm_for(dict(cfg, llm={"primary": "deepseek", "deepseek_model": "nonsense"}))
         self.assertEqual(out.providers[0].model, "deepseek-chat")   # an unknown model falls back to the default
+
+
+class ClaudeSubscription(unittest.TestCase):
+    SCHEMA = {"type": "object", "properties": {"mode": {"type": "string"}}, "required": ["mode"]}
+    CFG = {"anthropic_api_key": "a", "deepseek_api_key": "d", "llm": {"claude": "subscription", "primary": "anthropic"}}
+
+    def cli(self, output, auth="claude.ai"):
+        calls = []
+
+        def run(command, **kw):
+            calls.append((command, kw))
+            out = json.dumps({"loggedIn": True, "authMethod": auth}) if "auth" in command else output
+            return types.SimpleNamespace(stdout=out, stderr="", returncode=0)
+        patches = (mock.patch.object(llm.subprocess, "run", run), mock.patch.object(llm, "claude_executable", lambda: "claude"),
+                   mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "paid", "CLAUDE_CODE_USE_BEDROCK": "1",
+                                                "CLAUDE_CODE_OAUTH_TOKEN": "t"}))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return calls
+
+    def test_no_paid_api_is_used(self):
+        self.assertEqual([type(p) for p in llm.llm_for(self.CFG).providers], [llm.ClaudeCliProvider])
+        second = llm.llm_for(dict(self.CFG, llm={"claude": "subscription", "primary": "deepseek"}))
+        self.assertEqual([type(p) for p in second.providers], [llm.DeepSeekProvider, llm.ClaudeCliProvider])
+
+    def test_the_hosted_mode_ignores_it(self):
+        with mock.patch.dict(os.environ, {"JOBWATCH_NO_SUBSCRIPTION": "1"}):
+            self.assertIsInstance(llm.llm_for(self.CFG).providers[0], llm.AnthropicProvider)
+            self.assertNotIn('name="llm_claude"', settings_view.settings_page())
+        self.assertIn('name="llm_claude"', settings_view.settings_page())
+
+    def test_answer_comes_from_the_cli_without_api_settings(self):
+        calls = self.cli(json.dumps({"type": "result", "subtype": "success", "structured_output": {"mode": "a"},
+                                     "usage": {"input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 4},
+                                     "modelUsage": {"claude-x": {}}}))
+        done = llm.ClaudeCliProvider().json("system", "user", self.SCHEMA)
+        self.assertEqual((done.data, done.model, done.input_tokens, done.output_tokens), ({"mode": "a"}, "claude-x", 5, 4))
+        command, kw = calls[-1]
+        self.assertEqual(kw["input"], "user")
+        self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
+        self.assertNotIn("CLAUDE_CODE_USE_BEDROCK", kw["env"])
+        self.assertEqual(kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "t")
+
+    def test_an_api_login_is_refused(self):
+        calls = self.cli("", auth="api_key")
+        with self.assertRaises(llm.LlmError):
+            llm.ClaudeCliProvider().json("s", "u", self.SCHEMA)
+        self.assertEqual(len(calls), 1)   # no prompt was sent
+
+    def test_errors_are_reported(self):
+        self.cli(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "usage limit reached"}))
+        with self.assertRaises(llm.LlmError) as cm:
+            llm.ClaudeCliProvider().json("s", "u", self.SCHEMA)
+        self.assertIn("usage limit reached", str(cm.exception))
+
+    def test_research_returns_text_and_sources(self):
+        links = 'Web search results\n\nLinks: [{"title":"Found","url":"https://found.example"}]'
+        events = [{"type": "user", "message": {"content": [{"type": "tool_result", "content": links}]}},
+                  {"type": "result", "subtype": "success", "result": "Briefing."}]
+        self.cli("\n".join(map(json.dumps, events)))
+        self.assertEqual(llm.ClaudeCliProvider().research("s", "u"), ("Briefing.", [("Found", "https://found.example")]))
+        self.assertEqual(llm.cli_sources("See [News](https://news.example).", events), [("News", "https://news.example")])
 
 
 class ActivityLog(unittest.TestCase):
@@ -2302,8 +2467,8 @@ class ActivityLog(unittest.TestCase):
             JobRepository(con).set_status("rss:1", "hidden")
         html_ = log_view.log_page({"q": "Haxe"})
         self.assertIn("Haxe Developer", html_)
-        self.assertIn("hidden: Haxe Developer", html_) if False else self.assertIn("new → hidden", html_)
-        self.assertIn("What the kinds mean", html_)
+        self.assertIn("new → hidden", html_)
+        self.assertIn("Mit jelentenek az eseménytípusok?", html_)
         self.assertEqual(len(log_view.query_events({"kind": "status"})), 1)
         req = Request("GET", "/log/export?kind=status", {}, lambda n: b"")
         resp = server.dispatch(req)
@@ -2311,7 +2476,7 @@ class ActivityLog(unittest.TestCase):
         self.assertEqual((line["kind"], line["detail"]["to"]), ("status", "hidden"))
         self.assertIn("jobwatch-log-", dict(resp.headers)["Content-Disposition"])
         _, detail = jobs_view.job_detail_html("rss:1")
-        self.assertIn("History", detail)
+        self.assertIn("Előzmények", detail)
         self.assertIn("new → hidden", detail)
         self.assertTrue(server.ROUTER.match("GET", "/log")[0])
 

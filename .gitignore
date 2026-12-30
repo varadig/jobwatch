@@ -1,6 +1,7 @@
 # runtime data: profiles hold personal data, secrets and CVs
 profiles/
 data/
+doc/
 *.db
 *.pdf
 *.png

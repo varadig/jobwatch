@@ -2,14 +2,12 @@
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 
 from jobwatch.config import config_store
 from jobwatch.db import database
-from jobwatch.models import SOURCES_INFO, STATUS_LABEL
+from jobwatch.models import SOURCES_INFO, STATUS_LABEL, WORK_MODES
 from jobwatch.repositories.jobs import JobRepository
 from jobwatch.services.logos import logo_files
 from jobwatch.services.postings import clean_posting_html
@@ -17,24 +15,33 @@ from jobwatch.services.refresh import refresher
 from jobwatch.services.state import STATE
 from jobwatch.util.text import e
 from jobwatch.util.timeutil import bucket_of, days_ago, fmt_dt, parse_dt, rel_day
-from jobwatch.web.components import (
-    STATUS_BUTTONS, ic, logo_html, mode_picker, mode_quick, page, progress_html, script, wm_html
-)
+from jobwatch.web.components import ic, logo_html, mode_picker, mode_quick, page, progress_html, refresh_menu, script
 from jobwatch.web.views.log import history_html
 
 
 _HIT_POINTS = re.compile(r"\(([+-]?\d+)\)$")
 
+PAGE_SIZE = 300
+ACTIVE = ("new", "seen", "saved")
+STATES = (("active", "Aktív"), ("new", "Új"), ("saved", "Mentett"), ("applied", "Jelentkeztem"), ("hidden", "Rejtett"),
+          ("all", "Összes"))
+WORK_FILTERS = (("all", "Minden munkarend"), ("remote", "Távmunka"), ("remote_unknown", "Távmunka + ismeretlen"),
+                ("remote_hybrid", "Távmunka + hibrid"), ("hybrid", "Hibrid"), ("onsite", "Iroda"))
+WORK_SQL = {"remote": ["remote"], "remote_unknown": ["remote", "unknown"], "remote_hybrid": ["remote", "hybrid"],
+            "hybrid": ["hybrid"], "onsite": ["onsite"]}
+SORTS = (("posted", "Legfrissebb"), ("score", "Legtöbb pont"), ("seen", "Begyűjtés"))
+AGES = (("all", "Bármikor"), ("0", "Ma"), ("1", "24 órán belül"), ("3", "3 nap"), ("7", "7 nap"), ("30", "30 nap"))
+
 
 def why_chips(matched):
-    """The terms that gave a posting its score, as chips (green: adds points, red: takes them off)."""
+    """The terms that gave a posting its score, as chips (red: takes points off)."""
     hits = [h.strip() for h in (matched or "").split(", ") if h.strip()]
     if not hits:
-        return '<div class="why-hits"><span class="hit none" title="Nothing in the posting matched your scoring chips">no matching terms</span></div>'
+        return '<div class="why-hits"><span class="hit none">Nincs egyező kifejezés a pontozási címkéid közül</span></div>'
     out = []
     for h in hits:
         if h.startswith("◆"):
-            out.append('<span class="hit preset" title="Scored by this combined preset">%s%s</span>' % (ic("tune"), e(h[1:])))
+            out.append('<span class="hit preset" title="Ez a keresési profil adta a pontot">%s%s</span>' % (ic("tune"), e(h[1:])))
             continue
         loc = h.startswith("📍")
         if loc:
@@ -43,11 +50,38 @@ def why_chips(matched):
         pts = m.group(1) if m else ""
         term = h[:m.start()] if m else h
         neg = pts.startswith("-")
-        tip = ("Location" if loc else ("Less relevant / unwanted in the title" if neg else "Found in the title or the description"))
+        tip = "Helyszín" if loc else ("A címben szereplő, kevésbé kívánt kifejezés" if neg else "A címben vagy a leírásban szerepel")
         out.append('<span class="hit %s" title="%s">%s%s%s</span>' % (
             "neg" if neg else "pos", e(tip), ic("location_on") if loc else "", e(term),
             ('<b class="pts">%s</b>' % e(pts if pts[:1] in "+-" else "+" + pts)) if pts else ""))
-    return '<div class="why-hits" aria-label="Why this score">%s</div>' % "".join(out)
+    return '<div class="why-hits" aria-label="A pontszám okai">%s</div>' % "".join(out)
+
+
+def pts_html(score, notify_min):
+    return '<span class="pts%s">%d pont</span>' % ("" if score >= notify_min else " low", score)
+
+
+def date_line(r):
+    if r["_posted_known"]:
+        return "Közzétéve: %s" % rel_day(r["_pdays"])
+    return "Begyűjtve: %s" % rel_day(r["_sdays"])
+
+
+def job_row(r, cfg, logos, has_cv):
+    qid = e(urllib.parse.quote(r["id"], safe=""))
+    loc = (r["location"] or "").strip()
+    where = [e(r["company"] or "?")]
+    if loc and loc.lower() not in ("remote", "(remote)", "anywhere"):
+        where.append(e(loc[:60]))
+    where.append(e(WORK_MODES.get(r.get("work_mode") or "unknown", "")))
+    state = [e(STATUS_LABEL.get(r["status"], r["status"])), e(date_line(r))]
+    if r["id"] in has_cv:
+        state.append("van dokumentum")
+    closed = ' <span class="tag bad">%s valószínűleg lezárt</span>' % ic("event_busy") if r["_closed"] else ""
+    return ('<article class="job st-%s" data-href="/job/%s">%s<div class="grow"><a class="jt" href="/job/%s">%s</a>'
+            '<div class="sub">%s</div><div class="sub">%s%s</div></div>%s</article>') % (
+        e(r["status"]), qid, logo_html(r["company"], logos), qid, e(r["title"]), " · ".join(where), " · ".join(state), closed,
+        pts_html(r["score"], cfg["notify_min_score"]))
 
 
 def jobs_page(q):
@@ -60,27 +94,25 @@ def jobs_page(q):
         threading.Thread(target=refresher.run, kwargs={"force": True}, daemon=True).start()
         time.sleep(0.3)
     status = q.get("status", "active")
-    srcs = sorted({s for s in q.get("source", "").split(",") if s in SOURCES_INFO})  # several sources may be picked
-    src = ",".join(srcs)
+    if status not in dict(STATES) and status != "seen":
+        status = "active"
+    # several sources: ?source=a,b (links) or src_a=on (the filter form)
+    srcs = sorted({s for s in q.get("source", "").split(",") if s in SOURCES_INFO}
+                  | {k[4:] for k in q if k.startswith("src_") and k[4:] in SOURCES_INFO})
     try:
         mn = int(q.get("min", cfg["min_score"]))
     except ValueError:
         mn = cfg["min_score"]
     text = q.get("q", "").strip()
-    wf = q.get("work", cfg.get("default_work_filter", "remote_unknown"))
+    default_work = cfg.get("default_work_filter", "remote_unknown")
+    wf = q.get("work", default_work)
     sort = q.get("sort", "posted")
     age = q.get("age", "all")
     sql, args = "SELECT * FROM jobs WHERE score>=? AND dup_of IS NULL", [mn]
-    wf_sql = {"remote": ["remote"], "remote_unknown": ["remote", "unknown"], "remote_hybrid": ["remote", "hybrid"],
-              "hybrid": ["hybrid"], "onsite": ["onsite"]}.get(wf)
+    wf_sql = WORK_SQL.get(wf)
     if wf_sql:
         sql += " AND COALESCE(work_mode,'unknown') IN (%s)" % ",".join("?" * len(wf_sql))
         args += wf_sql
-    if status == "active":
-        sql += " AND status IN ('new','seen','saved')"
-    elif status != "all":
-        sql += " AND status=?"
-        args.append(status)
     if srcs:
         sql += " AND source IN (%s)" % ",".join("?" * len(srcs))
         args += srcs
@@ -89,13 +121,11 @@ def jobs_page(q):
         args += ["%" + text + "%"] * 3
     with database.connect() as con:
         rows = [dict(r) for r in con.execute(sql, args).fetchall()]
-        counts = {r["status"]: r["c"] for r in con.execute(
-            "SELECT status, COUNT(*) c FROM jobs WHERE score>=? AND dup_of IS NULL GROUP BY status", (mn,))}
         last_ok = {r["source"]: r["last_ok"] for r in con.execute("SELECT source, last_ok FROM source_state")}
-        wcount = {r["m"]: r["c"] for r in con.execute(
-            "SELECT COALESCE(work_mode,'unknown') m, COUNT(*) c FROM jobs WHERE score>=? AND dup_of IS NULL AND status IN ('new','seen','saved') GROUP BY m", (mn,))}
-        scount = {r["source"]: r["c"] for r in con.execute(
-            "SELECT source, COUNT(*) c FROM jobs WHERE score>=? AND dup_of IS NULL AND status IN ('new','seen','saved') GROUP BY source", (mn,))}
+        present = {r["source"] for r in con.execute("SELECT DISTINCT source FROM jobs")}
+        has_cv = {r["job_id"] for r in con.execute("SELECT job_id FROM cvs WHERE status='done'")}
+        new_total = con.execute("SELECT count(*) FROM jobs WHERE status='new'").fetchone()[0]
+        any_job = con.execute("SELECT 1 FROM jobs LIMIT 1").fetchone()
 
     # dates: posted (if the source does not give it, the collection day), collected
     for r in rows:
@@ -116,6 +146,19 @@ def jobs_page(q):
             rows = [r for r in rows if r[key_days] <= lim]
         except ValueError:
             pass
+    # every state's count is what its tab would show: the same filters, applied before the state and the page cut
+    counts = {k: 0 for k, _ in STATES}
+    for r in rows:
+        counts["all"] += 1
+        if r["status"] in ACTIVE:
+            counts["active"] += 1
+        if r["status"] in counts and r["status"] != "all":
+            counts[r["status"]] += 1
+    if status == "active":
+        rows = [r for r in rows if r["status"] in ACTIVE]
+    elif status != "all":
+        rows = [r for r in rows if r["status"] == status]
+    rows.sort(key=lambda r: r["id"])   # a stable second key, so pages do not overlap
     if sort == "seen":
         rows.sort(key=lambda r: (r["_seen"], r["score"]), reverse=True)
     elif sort == "score":
@@ -123,235 +166,176 @@ def jobs_page(q):
     else:
         rows.sort(key=lambda r: (r["_posted"], r["score"]), reverse=True)
     total = len(rows)
-    rows = rows[:300]
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    try:
+        pno = max(1, min(pages, int(q.get("p", "1"))))
+    except ValueError:
+        pno = 1
+    rows = rows[(pno - 1) * PAGE_SIZE:pno * PAGE_SIZE]
 
-    opts = lambda cur, items: "".join('<option value="%s"%s>%s</option>' % (
-        e(v), " selected" if v == cur else "", e(l)) for v, l in items)
+    src = ",".join(srcs)
     base_q = {"status": status, "source": src, "work": wf, "sort": sort, "age": age, "min": str(mn), "q": text}
 
     def link(**chg):
         d = dict(base_q, **chg)
         return "/?" + urllib.parse.urlencode({k: v for k, v in d.items() if v not in ("", None)})
 
-    picked_labels = []   # what the filters are set to: shown on the folded filter panel's button
+    opts = lambda cur, items: "".join('<option value="%s"%s>%s</option>' % (
+        e(v), " selected" if v == cur else "", e(l)) for v, l in items)
+    tabs = "".join('<a href="%s"%s>%s <b>%d</b></a>' % (
+        e(link(status=k)), ' aria-current="true"' if k == status else "", l, counts[k]) for k, l in STATES)
+    state_opts = opts(status, [(k, "%s · %d találat" % (l, counts[k])) for k, l in STATES])
+    states = ('<div id="jw_states"><nav class="seg states" aria-label="Állapot">%s</nav>'
+              '<div class="states-select"><select class="select js-only" data-state-select aria-label="Állapot">%s</select>'
+              '<nav class="seg no-js-only" aria-label="Állapot">%s</nav></div></div>') % (tabs, state_opts, tabs)
 
-    def chip(label, cnt, **chg):
-        on = all(base_q.get(k) == v for k, v in chg.items())
-        if on:
-            picked_labels.append(label)
-        return '<a class="fchip%s" href="%s">%s%s</a>' % (" on" if on else "", e(link(**chg)), label,
-                                                       ("<small>%d</small>" % cnt) if cnt is not None else "")
+    src_boxes = "".join('<label class="check"><input type="checkbox" class="checkbox" name="src_%s"%s> %s</label>' % (
+        k, " checked" if k in srcs else "", e(v[0])) for k, v in SOURCES_INFO.items() if k in present or k in srcs)
+    hidden = '<input type="hidden" name="status" value="%s">' % e(status)
+    more = ('<details class="pop filter-pop"><summary class="btn">%s <span class="filter-label">Szűrők</span></summary><div class="pop-body">'
+            '<fieldset><legend><b>Források</b></legend><div class="checks">%s</div></fieldset>'
+            '<div class="field"><label for="age">Időszak</label><select class="select" id="age" name="age">%s</select>'
+            '<span class="help">A napok száma a közzétételtől számít; ha a forrás nem adja meg, a begyűjtés napjától.</span></div>'
+            '<div class="bar"><a class="btn" href="%s">Ma begyűjtött</a><a class="btn" href="%s">Frissen közzétett (≤ 2 nap)</a></div>'
+            '<div class="field"><label for="min">Minimum pont</label><input class="input" type="number" id="min" name="min" value="%d"></div>'
+            '<button class="btn btn-primary">Szűrők alkalmazása</button></div></details>') % (
+        ic("tune"), src_boxes or '<span class="muted">Még nincs forrásadat.</span>', opts(age, AGES),
+        e(link(age="0", sort="seen", status="active")), e(link(age="2", sort="posted", status="active")), mn)
+    toolbar = ('<form method="get" action="/" class="toolbar" id="jw_filter">%s'
+               '<input class="input" type="search" name="q" value="%s" placeholder="Pozíció, cég vagy helyszín" aria-label="Keresés">'
+               '<select class="select" name="work" aria-label="Munkarend" data-autosubmit>%s</select>'
+               '<select class="select" name="sort" aria-label="Rendezés" data-autosubmit>%s</select>'
+               '<button class="btn btn-primary">Keresés</button>%s</form>') % (
+        hidden, e(text), opts(wf, WORK_FILTERS), opts(sort, SORTS), more)
 
-    # summary tiles (active postings, together with the work-mode filter)
-    with database.connect() as con:
-        act_rows = [dict(r) for r in con.execute(
-            "SELECT posted, first_seen, status FROM jobs WHERE score>=? AND dup_of IS NULL AND status IN ('new','seen','saved')"
-            + ((" AND COALESCE(work_mode,'unknown') IN (%s)" % ",".join("?" * len(wf_sql))) if wf_sql else ""),
-            [mn] + (wf_sql or []))]
-    fresh = sum(1 for r in act_rows if parse_dt(r["posted"]) and days_ago(parse_dt(r["posted"])) <= 2)
-    today = sum(1 for r in act_rows if parse_dt(r["first_seen"]) and days_ago(parse_dt(r["first_seen"])) == 0)
-    stats = """<div class="stats">
-<a class="stat" href="%s"><b>%d</b><span>{fiber_new} fresh (≤2 days old)</span></a>
-<a class="stat" href="%s"><b>%d</b><span>{move_to_inbox} collected today</span></a>
-<a class="stat" href="%s"><b>%d</b><span>{circle} new, not viewed yet</span></a>
-<a class="stat" href="%s"><b>%d</b><span>{star} saved</span></a>
-<a class="stat" href="%s"><b>%d</b><span>{check_circle} applied</span></a></div>""".format(
-        fiber_new=ic("fiber_new"), move_to_inbox=ic("move_to_inbox"), circle=ic("circle", True), star=ic("star"),
-        check_circle=ic("check_circle")) % (
-        e(link(age="3", sort="posted", status="active")), fresh, e(link(age="1", sort="seen", status="active")), today,
-        e(link(status="new")), counts.get("new", 0), e(link(status="saved")), counts.get("saved", 0),
-        e(link(status="applied")), counts.get("applied", 0))
-
-    st_chips = "".join([chip("Active", None, status="active"), chip("New", counts.get("new", 0), status="new"),
-                        chip("Saved", counts.get("saved", 0), status="saved"),
-                        chip("Applied", counts.get("applied", 0), status="applied"),
-                        chip("Hidden", counts.get("hidden", 0), status="hidden"), chip("All", None, status="all")])
-    wm_chips = "".join([chip(ic("home") + " Remote only", wcount.get("remote", 0), work="remote"),
-                        chip("Remote + " + ic("help"), wcount.get("remote", 0) + wcount.get("unknown", 0), work="remote_unknown"),
-                        chip("Remote + hybrid", None, work="remote_hybrid"),
-                        chip(wm_html("hybrid"), wcount.get("hybrid", 0), work="hybrid"),
-                        chip(wm_html("onsite"), wcount.get("onsite", 0), work="onsite"), chip("All", None, work="all")])
-    sort_chips = "".join([chip(ic("calendar_today") + " Posted", None, sort="posted"),
-                          chip(ic("move_to_inbox") + " Collected", None, sort="seen"),
-                          chip(ic("target") + " Score", None, sort="score")])
-    age_chips = "".join([chip("Any time", None, age="all"), chip("24 h", None, age="1"), chip("3 days", None, age="3"),
-                         chip("7 days", None, age="7"), chip("30 days", None, age="30")])
-    # sources: toggle chips, several can be on at once; "All" clears the choice
-    src_chips = '<a class="fchip%s" href="%s">All</a>' % ("" if srcs else " on", e(link(source="")))
-    for k, v in SOURCES_INFO.items():
-        if not scount.get(k) and k not in srcs:
-            continue  # no postings from it: no chip
-        picked = sorted(set(srcs) ^ {k})
-        src_chips += '<a class="fchip%s" href="%s" aria-pressed="%s">%s<small>%d</small></a>' % (
-            " on" if k in srcs else "", e(link(source=",".join(picked))), "true" if k in srcs else "false",
-            e(v[0]), scount.get(k, 0))
-    hidden_inputs = "".join('<input type="hidden" name="%s" value="%s">' % (k, e(v))
-                            for k, v in base_q.items() if k in ("status", "work", "sort", "age", "source") and v)
-    more_open = " open" if (text or mn != cfg["min_score"]) else ""
-    picked_labels += [e(SOURCES_INFO.get(k, (k,))[0]) for k in srcs]
-    if mn != cfg["min_score"]:
-        picked_labels.append("≥ %d pts" % mn)
+    active = []   # the limits in force, each removable on its own
     if text:
-        picked_labels.append("“%s”" % e(text))
-    filt = """<section class="ui-section ui-filters" aria-label="Filters">
-<button type="button" class="flt-toggle" id="flt_btn" aria-expanded="false" aria-controls="flt_panel">%s<b>Filters</b>
-<span class="flt-sum">%s</span><span class="flt-chev">%s</span></button>
-<div class="flt-panel" id="flt_panel" inert><div class="flt-inner"><div class="ui-body">
-<div class="row-chips"><span class="lbl">Status</span>%s</div>
-<div class="row-chips"><span class="lbl">Work mode</span>%s</div>
-<div class="row-chips"><span class="lbl">Source</span>%s<span class="muted" style="font-size:12.5px">click several to combine</span></div>
-<div class="row-chips"><span class="lbl">Sort</span>%s</div>
-<div class="row-chips"><span class="lbl">Age</span>%s</div>
-<details class="ui-more"%s><summary>More filters: score, search</summary>
-<form class="filters" method="get">%s
-<label class="ui-inline" style="margin:0;font-weight:400">Min. score <input class="input input-sm" type="number" name="min" value="%d" style="width:80px"></label>
-<input class="input input-sm" type="search" name="q" value="%s" placeholder="Search: title, company, location" aria-label="Search" style="width:260px">
-<button class="btn btn-sm btn-primary">Filter</button><a class="btn btn-sm btn-ghost" href="/?reset=1">Reset filters</a></form></details></div></div></div></section>
-""" % (
-        ic("tune"), " · ".join(picked_labels), ic("expand_more"), st_chips, wm_chips, src_chips, sort_chips, age_chips, more_open, hidden_inputs, mn, e(text))
-    head = """<div class="listhead"><span><b>%d</b> posting%s · age refers to <b>%s</b> · notifications from %d pts</span>
-<form method="post" action="/mark-all-seen"><button class="btn btn-sm btn-ghost">Mark all new as seen</button></form></div>""" % (
-        total, " (first 300 shown)" if total > 300 else "", "collected" if sort == "seen" else "posted",
-        cfg["notify_min_score"])
+        active.append(("„%s”" % text, link(q="")))
+    if wf != "all":
+        active.append((dict(WORK_FILTERS).get(wf, wf), link(work="all")))
+    for s in srcs:
+        active.append((SOURCES_INFO[s][0], link(source=",".join(x for x in srcs if x != s))))
+    if age != "all":
+        active.append((dict(AGES).get(age, age + " nap"), link(age="all")))
+    if mn != 0:
+        active.append(("legalább %d pont" % mn, link(min="0")))
+    changed = bool(text or srcs or age != "all" or mn != cfg["min_score"] or wf != default_work or sort != "posted"
+                   or status != "active")
+    found = ("%d megjelenítve · %d találat" % (len(rows), total)) if total > len(rows) else "%d találat" % total
+    count = '<div id="jw_count" class="countline"><span class="muted" role="status">%s</span>%s%s%s</div>' % (
+        found, "".join('<a class="btn" href="%s" aria-label="Szűrő törlése: %s">%s ×</a>' % (e(u), e(l), e(l)) for l, u in active),
+        '<a class="btn btn-link" href="/?reset=1">Alaphelyzet</a>' if changed else "",
+        '<a class="btn btn-link" href="%s">Teljes kínálat</a>' % e(link(status="all", work="all", age="all", q="", source="", min="-999")))
 
-    with database.connect() as con:
-        has_cv = {r["job_id"] for r in con.execute("SELECT job_id FROM cvs WHERE status='done'")}
     logos = logo_files()
     cards, cur_bucket = [], None
     for r in rows:
         if sort != "score":
             bk = bucket_of(r[key_days])
             if bk != cur_bucket:
-                n_in = sum(1 for x in rows if bucket_of(x[key_days]) == bk)
-                cards.append('<div class="bucket">%s <span>· %d</span></div>' % (e(bk), n_in))
+                cards.append('<div class="bucket">%s</div>' % e(bk))
                 cur_bucket = bk
-        sc = r["score"]
-        cls = "s-hi" if sc >= cfg["notify_min_score"] else ("s-mid" if sc >= cfg["min_score"] else "")
-        qid = e(urllib.parse.quote(r["id"], safe=""))
-        chips = [mode_picker(r), mode_quick(r)]
-        if r["location"] and r["location"].strip().lower() not in ("remote", "(remote)", "anywhere"):
-            chips.append('<span class="chip">%s %s</span>' % (ic("location_on"), e(r["location"][:60])))
-        if r["_closed"]:
-            chips.append('<span class="chip closed">%s probably closed</span>' % ic("event_busy"))
-        if r["_posted_known"]:
-            cls_age = "age-new" if r["_pdays"] <= 2 else ("age-old" if r["_pdays"] > 30 else "")
-            fresh_ = r["_pdays"] <= 2
-            chips.append('<span class="chip %s" title="Posted: %s">%s %s</span>' % (
-                cls_age, e(r["_posted"].astimezone().strftime("%Y-%m-%d")), ic("fiber_new" if fresh_ else "calendar_today"),
-                e(rel_day(r["_pdays"]) if fresh_ else "posted " + rel_day(r["_pdays"]))))
-        else:
-            chips.append('<span class="chip" title="The source does not give the posting date">%s posted date unknown</span>'
-                         % ic("calendar_today"))
-        chips.append('<span class="chip" title="Collected: %s">%s %s</span>' % (
-            e(fmt_dt(r["first_seen"])), ic("move_to_inbox"), e(rel_day(r["_sdays"]))))
-        if r["status"] != "new":
-            chips.append('<span class="chip st">%s</span>' % e(STATUS_LABEL.get(r["status"], r["status"])))
-        if r.get("also_sources"):
-            chips.append('<span class="chip" title="The same posting came from these sources too">' + ic("repeat") + ' also on %s</span>' % e(
-                ", ".join(SOURCES_INFO.get(x, (x,))[0] for x in r["also_sources"].split(",") if x)))
-        icon_btns = "".join('<button class="btn btn-sm btn-ghost btn-square" name="status" value="%s" title="%s" aria-label="%s">%s</button>'
-                            % (s_, t, t, ic(icn)) for s_, icn, t in STATUS_BUTTONS if s_ != r["status"])
-        cv_btn = ('<a class="btn btn-sm btn-outline" href="/cv/%s">Documents ' + ic("check") + '</a>' if r["id"] in has_cv else
-                  '<a class="btn btn-sm btn-primary" href="/cv/%s">CV + Resume</a>') % qid
-        cards.append("""<article class="job st-%s%s" data-href="/job/%s"><div class="score %s" title="Score against your CV">%d<small>pts</small></div>
-<div><div class="job-head">%s<div><div class="jt"><a href="/job/%s">%s</a> <a class="ext" href="/open/%s" target="_blank" rel="noopener noreferrer" title="Open the original posting" aria-label="Open the original posting">%s</a></div>
-<div class="co"><b>%s</b> <span class="src">· %s</span></div></div></div><div class="chips">%s</div>
-%s</div>
-<form class="acts" method="post" action="/job/%s">%s<div class="icons">%s</div></form></article>""" % (
-            e(r["status"]), " stale" if (r["_closed"] or r["_pdays"] > 30) else "", qid, cls, sc,
-            logo_html(r["company"], logos), qid, e(r["title"]), qid, ic("open_in_new"), e(r["company"] or "?"),
-            e(SOURCES_INFO.get(r["source"], (r["source"],))[0]),
-            "".join(chips), why_chips(r["matched"]), qid, cv_btn, icon_btns))
-    if not cards:
-        cards.append('<section class="ui-section"><div class="ui-body ui-empty">No postings match the filters. '
-                     'Loosen them, or press “Refresh” to fetch new ones.</div></section>')
+        cards.append(job_row(r, cfg, logos, has_cv))
+    if not any_job:
+        cards.append('<div class="empty"><p>Még nincs hirdetés. Állítsd be a forrásokat, majd indítsd az első frissítést.</p>'
+                     '<div class="bar" style="justify-content:center"><a class="btn" href="/settings#search">Források beállítása</a>'
+                     '<form method="post" action="/run"><button class="btn btn-primary">Első frissítés</button></form></div></div>')
+    elif not cards:
+        cards.append('<div class="empty"><p>Nincs a szűrésnek megfelelő hirdetés.</p>'
+                     '<a class="btn" href="/?status=all&amp;work=all&amp;min=-999">Szűrők törlése</a></div>')
+    pager = ""
+    if pages > 1:
+        pager = '<nav class="pager" aria-label="Lapozás">%s<span class="muted">%d / %d. oldal</span>%s</nav>' % (
+            '<a class="btn" href="%s">← Előző</a>' % e(link(p=pno - 1)) if pno > 1 else "<span></span>", pno, pages,
+            '<a class="btn" href="%s">Következő →</a>' % e(link(p=pno + 1)) if pno < pages else "<span></span>")
     busy = bool(STATE.get("progress") or STATE.get("enrich") or STATE["running"])
-    top = ('<div class="ui-head"><h1>Jobs</h1>'
-           '<form method="post" action="/add-job" class="join ui-addjob"><input class="input input-sm join-item" type="url" name="url" required '
-           'placeholder="Found a posting elsewhere? Paste its link to add it" aria-label="Link of a posting to add">'
-           '<button class="btn btn-sm btn-primary btn-outline join-item">Add posting</button></form></div>')
-    return page("Jobs", '<div class="ui">%s%s%s%s%s%s</div>' % (top, progress_html(), stats, filt, head, "".join(cards))
-                + FILTERS_JS + JD_PREVIEW_JS + JOB_MODAL,
-                q.get("msg", ""), refresh=3 if busy else 0)
+    actions = ('<form method="post" action="/add-job" class="field"><label for="add_url">Hirdetés hozzáadása hivatkozással</label>'
+               '<input class="input" type="url" id="add_url" name="url" required placeholder="https://…">'
+               '<button class="btn btn-primary" style="margin-top:8px">Hozzáadás</button></form>'
+               '<form method="post" action="/mark-all-seen" data-confirm="Minden új hirdetés olvasottnak jelölése (%d db)? '
+               'A szűrésen kívüli állásokra is vonatkozik." data-ok="Megjelölés">'
+               '<button class="btn">Összes új megjelölése olvasottként</button></form><hr>') % new_total
+    body = ('%s<div class="tools">%s%s%s</div><div class="jobs-deck" id="jobs_deck">'
+            '<section class="job-list" aria-label="Állások"><div id="job_list">%s</div>%s</section>'
+            '<article class="panel job-detail" id="job_detail" aria-live="off" hidden></article></div>'
+            '<div id="jw_live" class="sr-only" aria-live="polite"></div>%s%s') % (
+        progress_html(), states, toolbar, count, "".join(cards), pager, script("posting-preview"), script("jobs"))
+    return page("Állások", body, q.get("msg", ""), refresh=3 if busy else 30, menu=refresh_menu(actions, "Műveletek"))
 
 
-def job_detail_html(jid, back="/", modal=False):
+def job_detail_html(jid, back="/", modal=False, mark=True):
     """(title, HTML) of one posting in detail: its data, your status and documents, and the full posting text.
-    modal: the content of the dialog on the Jobs page (no back link). Opening it marks a new posting seen."""
+    modal: the content of the detail panel on the Jobs page. mark: opening it marks a new posting seen (a preview
+    that the list shows on its own does not)."""
     with database.connect() as con:
         r = con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
-        if r and r["status"] == "new":
+        if r and r["status"] == "new" and mark:
             JobRepository(con).set_status(jid, "seen", by="opened the details")   # opened: seen (remembered)
             r = con.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
         has_cv = bool(r and con.execute("SELECT 1 FROM cvs WHERE job_id=? AND status='done'", (jid,)).fetchone())
+    close = '<button type="button" class="btn back" data-back>← Lista</button>' if modal else ""
     if not r:
-        return None, ('<div class="ui">%s<section class="ui-section"><div class="ui-body ui-empty">This posting is not in '
-                      'the list any more.</div></section></div>') % ("" if modal else '<a class="btn btn-sm btn-ghost" href="/">%s Jobs</a>' % ic("arrow_back"))
+        return None, '<div class="jd">%s<p class="empty">Ez a hirdetés már nincs a listában.</p>%s</div>' % (
+            close, "" if modal else '<a class="btn" href="/">Állások</a>')
     r = dict(r)
     with config_store.lock:
         cfg = config_store.load()
     qid = e(urllib.parse.quote(jid, safe=""))
     sc = r["score"] or 0
-    cls = "s-hi" if sc >= cfg["notify_min_score"] else ("s-mid" if sc >= cfg["min_score"] else "")
-    chips = [mode_picker(r), mode_quick(r)]
-    if r["location"]:
-        chips.append('<span class="chip">%s %s</span>' % (ic("location_on"), e(r["location"][:80])))
+    status = r["status"]
+    nxt = '<input type="hidden" name="next" value="%s">' % e(back)
+
+    def act(value, label, on_label, primary=False):
+        current = status == value
+        return '<button class="btn%s" name="status" value="%s" aria-pressed="%s">%s</button>' % (
+            " btn-primary" if primary else "", "seen" if current else value, "true" if current else "false",
+            on_label if current else label)
+
+    acts = ('<form method="post" action="/job/%s" class="jd-status">%s%s%s%s</form>') % (
+        qid, nxt, act("saved", ic("star") + " Mentés", "Mentés törlése", True),
+        act("applied", ic("check_circle") + " Jelentkeztem", "Vissza az aktívakhoz"),
+        act("hidden", ic("visibility_off") + " Elrejtés", "Vissza az aktívakhoz"))
     posted = parse_dt(r["posted"])
-    chips.append('<span class="chip">%s %s</span>' % (ic("calendar_today"), e("posted " + posted.astimezone().strftime("%Y-%m-%d"))
-                                                      if posted else "posted date unknown"))
-    chips.append('<span class="chip">%s collected %s</span>' % (ic("move_to_inbox"), e(fmt_dt(r["first_seen"]))))
-    chips.append('<span class="chip st">%s</span>' % e(STATUS_LABEL.get(r["status"], r["status"])))
-    if r.get("also_sources"):
-        chips.append('<span class="chip">' + ic("repeat") + ' also on %s</span>' % e(
-            ", ".join(SOURCES_INFO.get(x, (x,))[0] for x in r["also_sources"].split(",") if x)))
-    acts = "".join('<button class="btn btn-sm btn-ghost" name="status" value="%s">%s %s</button>' % (
-        s_, ic(icn), "Seen" if s_ == "seen" else t) for s_, icn, t in STATUS_BUTTONS if s_ != r["status"])
-    cv_btn = ('<a class="btn btn-sm btn-outline" href="/cv/%s">Documents ' + ic("check") + '</a>' if has_cv else
-              '<a class="btn btn-sm btn-primary" href="/cv/%s">CV + Resume</a>') % qid
-    cv_btn += '<a class="btn btn-sm btn-outline" href="/interviews?job=%s#add">%s Interview</a>' % (qid, ic("event"))
+    also = ", ".join(SOURCES_INFO.get(x, (x,))[0] for x in (r.get("also_sources") or "").split(",") if x)
+    source = SOURCES_INFO.get(r["source"], (r["source"],))[0]
+    facts = "".join("<li>%s</li>" % x for x in (
+        "Közzétéve: %s" % e(posted.astimezone().strftime("%Y-%m-%d")) if posted else "A közzététel dátuma ismeretlen",
+        "Begyűjtve: %s" % e(fmt_dt(r["first_seen"])),
+        "Forrás: %s" % e(source), "Itt is megjelent: %s" % e(also) if also else "") if x)
+    marks = "".join('<button class="btn" name="status" value="%s">%s</button>' % (v, l)
+                    for v, l in (("seen", "Megnézettnek jelölés"), ("new", "Újnak jelölés")) if v != status)
     text = r["desc_html"] or clean_posting_html(r["description"] or "")
     loading = not r["desc_html"]
-    body = ('<div class="ui jd">%s'
-            '<section class="ui-section"><div class="ui-body"><div class="jd-head">%s<div class="jd-t"><h1 id="jd-title">%s</h1>'
-            '<div class="co"><b>%s</b> <span class="src">· %s</span></div></div>'
-            '<div class="score %s jd-score" title="Score against your CV">%d<small>pts</small></div></div>'
-            '<div class="chips">%s</div>'
-            '<div class="jd-acts">%s<a class="btn btn-sm btn-outline" href="/open/%s" target="_blank" rel="noopener noreferrer">'
-            'Open the original %s</a><form method="post" action="/job/%s" class="jd-status">'
-            '<input type="hidden" name="next" value="%s">%s</form></div>'
-            '<details class="why"><summary>Why this score?</summary>%s</details>%s</div></section>'
-            '<section class="ui-section" aria-labelledby="jd-post-h"><header><div><h2 id="jd-post-h">The posting</h2>'
-            '<p class="ui-desc" id="jd-src">%s</p></div></header><div class="ui-body"><div class="jd-text" id="jd-text"%s>%s</div>'
-            '</div></section></div>') % (
-        "" if modal else '<a class="btn btn-sm btn-ghost" href="%s">%s Back to the list</a>' % (e(back), ic("arrow_back")),
-        logo_html(r["company"], logo_files(), 56), e(r["title"]), e(r["company"] or "?"),
-        e(SOURCES_INFO.get(r["source"], (r["source"],))[0]), cls, sc, "".join(chips), cv_btn, qid, ic("open_in_new"), qid, e(back), acts,
-        e(r["matched"] or "-"), history_html(jid, r["dupkey"]),
-        "Loading the full posting from its page…" if loading else "From the posting's own page.",
+    heading = "h2" if modal else "h1"
+    body = ('<div class="jd" data-job="/job/%s" data-status="%s">%s'
+            '<div><p class="muted">%s · %s</p><%s id="jd-title" tabindex="-1">%s</%s>'
+            '<p class="muted">%s · %s · %s</p></div>'
+            '<div class="jd-acts">%s<a class="btn" href="/open/%s" target="_blank" rel="noopener noreferrer">Eredeti hirdetés %s</a></div>'
+            '<div class="notice"><b>Miért %d pont?</b>%s</div>'
+            '<section aria-labelledby="jd-post-h"><h3 id="jd-post-h">A hirdetés</h3><p class="muted" id="jd-src">%s</p>'
+            '<div class="jd-text" id="jd-text"%s>%s</div></section>'
+            '<div class="jd-acts"><a class="btn" href="/cv/%s">%s</a><a class="btn" href="/interviews?job=%s#add">%s Interjú hozzáadása</a></div>'
+            '%s<details class="fold"%s><summary>Munkarend</summary>%s</details>'
+            '<details class="fold"><summary>Hirdetés adatai</summary><ul class="plain-list">%s</ul>'
+            '<form method="post" action="/job/%s" class="bar">%s%s</form></details>%s%s</div>') % (
+        qid, e(status), close,
+        e(r["company"] or "?"), e(STATUS_LABEL.get(status, status)), heading, e(r["title"]), heading,
+        e(r["location"][:80] if r["location"] else "Helyszín nincs megadva"),
+        e(WORK_MODES.get(r.get("work_mode") or "unknown", "")), e(source),
+        acts, qid, ic("open_in_new"), sc, why_chips(r["matched"]),
+        "A teljes hirdetés betöltése az oldaláról…" if loading else "A hirdetés saját oldaláról.",
         ' data-preview="/job/%s/preview"' % qid if loading else "",
-        text or '<p class="muted">No text stored for this posting yet.</p>')
+        text or '<p class="muted">Ehhez a hirdetéshez még nincs tárolt szöveg.</p>',
+        qid, "Dokumentumok →" if has_cv else "Önéletrajz készítése →", qid, ic("event"),
+        mode_quick(r), "", mode_picker(r),
+        facts, qid, nxt, marks,
+        history_html(jid, r["dupkey"]),
+        "" if modal else '<a class="btn" href="%s">%s Vissza a listához</a>' % (e(back), ic("arrow_back")))
     return r["title"], body
-
-
-# The filter panel on the Jobs page is folded by default; the button opens it with an animation. Whether it is open is
-# remembered in this browser, so picking a filter (which reloads the page) does not fold it again.
-FILTERS_JS = script("filters")
-
-
-# Loads the full posting into a detail view (the page, or the dialog on the Jobs page).
-JD_PREVIEW_JS = script("posting-preview")
 
 
 def job_page(jid, back="/", flash=""):
     """The posting's own page (opened in a new tab, or from a link)."""
     title, body = job_detail_html(jid, back)
-    return page((title or "Not found")[:60], body + JD_PREVIEW_JS + "<script>jdLoadPreview(document)</script>", flash)
-
-
-# Jobs page: a card (or its title) opens the posting in a dialog; Ctrl/Cmd or middle click opens its own page in a new
-# tab. The buttons (on a card or in the dialog) save in the background, without reloading the page: a card that no
-# longer fits the filters slides away, the others are updated in place, and the counters follow.
-JOB_MODAL = """<dialog id="job_dlg" class="modal" aria-labelledby="jd-title"><div class="modal-box jd-modal">
-<form method="dialog"><button class="btn btn-sm btn-circle btn-ghost jd-close" aria-label="Close">""" + ic("close") + """</button></form>
-<div id="job_dlg_body"></div></div><form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>
-<div id="jw_live" class="sr-only" aria-live="polite"></div>""" + script("job-dialog")
+    return page((title or "Nincs ilyen hirdetés")[:60], '<div class="panel">%s</div>' % body + script("posting-preview")
+                + "<script>jdLoadPreview(document)</script>", flash, heading="")

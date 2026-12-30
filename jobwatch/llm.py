@@ -2,10 +2,15 @@
 
 Everything that needs a model asks an `Llm` for a JSON answer that matches a schema. The `Llm` tries its providers in
 order: if the first one fails (no balance, a refusal, an answer that does not fit the schema), the next one answers.
-The company research needs web search, which only Claude offers, so it goes to a provider that can search."""
+The company research needs web search, which only Claude offers, so it goes to a provider that can search.
+
+Claude is reached either with an API key or through the Claude Code CLI, which runs on a Claude subscription."""
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import urllib.error
 from abc import ABC, abstractmethod
@@ -217,6 +222,154 @@ class AnthropicProvider(Provider):
             raise LlmError("Cannot reach the Claude API (network error).")
 
 
+class ClaudeCliProvider(Provider):
+    """Claude through the Claude Code CLI on this machine, paid by the subscription it is logged in with."""
+    name = "anthropic"
+    label = "Claude"
+    searches_web = True
+    SUBSCRIPTION_LOGINS = ("claude.ai", "oauth_token")
+
+    def __init__(self, model=ANTHROPIC_MODEL):
+        self.model = model
+        self._login_checked = False
+
+    def json(self, system, user, schema, effort="medium", timeout=120.0, max_tokens=16000):
+        events = self._run(system, user, timeout, ["--tools", "", "--effort", effort, "--output-format", "json",
+                                                   "--json-schema", json.dumps(schema)])
+        result = self._result(events)
+        data = result.get("structured_output")
+        if data is None:
+            data = parse_json_answer(result.get("result"))
+        err = schema_error(schema, data)
+        if err:
+            raise LlmError("Claude's answer does not fit: %s." % err)
+        usage = result.get("usage") or {}
+        tokens_in = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        model = next(iter(result.get("modelUsage") or {}), self.model)
+        return Completion(data, model, self.name, tokens_in, usage.get("output_tokens") or 0)
+
+    def research(self, system, user, timeout=600.0):
+        events = self._run(system, user, timeout, [
+            "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--effort", "medium",
+            "--output-format", "stream-json", "--verbose"])
+        text = (self._result(events).get("result") or "").strip()
+        if not text:
+            raise LlmError("The research came back empty.")
+        return text, cli_sources(text, events)
+
+    def _run(self, system, user, timeout, args):
+        """The events the CLI printed for one prompt."""
+        exe, env = claude_executable(), subscription_env()
+        if not exe:
+            raise LlmError("Claude Code is not installed here (the “claude” command), see Settings → AI.")
+        # an empty folder, so no project instructions or files are picked up
+        with tempfile.TemporaryDirectory() as folder:
+            self._check_login(exe, env, folder)
+            prompt_file = os.path.join(folder, "system.txt")
+            with open(prompt_file, "w", encoding="utf-8") as f:
+                f.write(system)
+            command = [exe, "-p", "--safe-mode", "--setting-sources", "", "--strict-mcp-config",
+                       "--no-session-persistence", "--model", self.model, "--system-prompt-file", prompt_file] + args
+            out = self._call(command, env, folder, timeout, user)
+        events = []
+        for line in out.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+        return events
+
+    def _check_login(self, exe, env, folder):
+        """A CLI logged in with an API key would bill the API, which this provider exists to avoid."""
+        if self._login_checked:
+            return
+        try:
+            status = json.loads(self._call([exe, "auth", "status"], env, folder, 30.0))
+        except ValueError:
+            status = {}
+        if not status.get("loggedIn") or status.get("authMethod") not in self.SUBSCRIPTION_LOGINS:
+            raise LlmError("Claude Code is not logged in with a subscription: run “claude auth login” on this machine.")
+        self._login_checked = True
+
+    @staticmethod
+    def _call(command, env, folder, timeout, stdin=""):
+        try:
+            done = subprocess.run(command, input=stdin, env=env, cwd=folder, timeout=timeout, capture_output=True,
+                                  encoding="utf-8", errors="replace",
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise LlmError("Claude Code did not answer in time.")
+        except OSError as ex:
+            raise LlmError("Claude Code could not be started: %s" % ex)
+        if not done.stdout.strip():
+            raise LlmError("Claude Code failed: %s" % (done.stderr.strip()[:300] or "exit code %d" % done.returncode))
+        return done.stdout
+
+    @staticmethod
+    def _result(events):
+        result = next((e for e in reversed(events) if e.get("type") == "result"), None)
+        if result is None:
+            raise LlmError("Claude Code sent no answer.")
+        if result.get("stop_reason") == "refusal":
+            raise LlmError("The model refused the request.")
+        if result.get("is_error") or result.get("subtype") != "success":
+            raise LlmError("Claude Code: %s" % str(result.get("result") or result.get("subtype"))[:300])
+        return result
+
+
+def claude_executable():
+    """The path of the `claude` program, or None. JOBWATCH_CLAUDE_BIN names it when it is not on the PATH."""
+    found = os.environ.get("JOBWATCH_CLAUDE_BIN") or shutil.which("claude")
+    if found and found.lower().endswith(".cmd"):
+        # npm's .cmd shim goes through cmd.exe, which mangles JSON arguments
+        exe = os.path.join(os.path.dirname(found), "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+        if os.path.exists(exe):
+            return exe
+    return found
+
+
+def subscription_env():
+    """The environment for the CLI without anything that would point it at a paid API (keys, Bedrock, Vertex)."""
+    keep = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
+    return {k: v for k, v in os.environ.items()
+            if k in keep or not (k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "CLAUDECODE")}
+
+
+def subscription_allowed():
+    """False in the hosted mode, where the users must not run on the owner's subscription."""
+    return not os.environ.get("JOBWATCH_NO_SUBSCRIPTION")
+
+
+def uses_subscription(cfg):
+    return (cfg.get("llm") or {}).get("claude") == "subscription" and subscription_allowed()
+
+
+def cli_sources(text, events):
+    """[(title, url)] of a briefing written by the CLI: the links in the text; without them the pages read, then the
+    search results."""
+    cited = re.findall(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)", text)
+    fetched, found = [], []
+    for event in events:
+        content = (event.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") == "tool_use" and block.get("name") == "WebFetch":
+                fetched.append((None, (block.get("input") or {}).get("url")))
+            elif block.get("type") == "tool_result" and isinstance(block.get("content"), str):
+                links = re.search(r"Links: (\[.*?\}\])", block["content"])
+                try:
+                    found.extend((r.get("title"), r.get("url")) for r in json.loads(links.group(1)) if links)
+                except (AttributeError, ValueError):
+                    pass
+    out, seen = [], set()
+    for title, url in cited or (fetched + found[:12]):
+        if url and url.startswith("http") and url not in seen:
+            seen.add(url)
+            out.append((title or url, url))
+    return out
+
+
 def research_sources(blocks):
     """[(title, url)] a web-searched briefing rests on: the citations; without them the pages read, then the search
     results."""
@@ -299,18 +452,23 @@ class Llm:
                     raise
                 observer(provider, "company research", time.monotonic() - started)
                 return text, sources
-        raise LlmError("The company research needs web search: add an Anthropic API key (Settings → AI).")
+        raise LlmError("The company research needs web search: add an Anthropic API key or turn on the Claude subscription (Settings → AI).")
 
 
 def llm_for(cfg):
-    """The Llm for the settings: DeepSeek and Claude, whichever have a key, the preferred one first."""
+    """The Llm for the settings: DeepSeek and Claude, whichever are set up, the preferred one first. With the Claude
+    subscription the Anthropic API key is never used, and when Claude is first there is no paid fallback."""
     ai = cfg.get("llm") or {}
     providers = {}
     deepseek_key = cfg.get("deepseek_api_key") or os.environ.get("DEEPSEEK_API_KEY", "")
     if deepseek_key:
         providers["deepseek"] = DeepSeekProvider(deepseek_key, ai.get("deepseek_model") or "deepseek-chat")
     anthropic_key = cfg.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY", "")
-    if anthropic_key:
-        providers["anthropic"] = AnthropicProvider(anthropic_key)
     first = ai.get("primary") if ai.get("primary") in ("deepseek", "anthropic") else "deepseek"
+    if uses_subscription(cfg):
+        providers["anthropic"] = ClaudeCliProvider()
+        if first == "anthropic":
+            providers.pop("deepseek", None)
+    elif anthropic_key:
+        providers["anthropic"] = AnthropicProvider(anthropic_key)
     return Llm(sorted(providers.values(), key=lambda p: p.name != first))

@@ -85,18 +85,18 @@ def days_ago(d):
 
 def rel_day(n):
     if n <= 0:
-        return "today"
+        return "ma"
     if n == 1:
-        return "yesterday"
+        return "tegnap"
     if n < 14:
-        return "%d days ago" % n
+        return "%d napja" % n
     if n < 60:
-        return "%d weeks ago" % (n // 7)
-    return "%d months ago" % (n // 30)
+        return "%d hete" % (n // 7)
+    return "%d hónapja" % (n // 30)
 
 
-BUCKETS = [(0, "Today"), (1, "Yesterday"), (6, "This week (2–6 days ago)"), (13, "Last week (7–13 days ago)"),
-           (30, "2–4 weeks ago"), (10 ** 6, "Older than 30 days – probably stale")]
+BUCKETS = [(0, "Ma"), (1, "Tegnap"), (6, "Ezen a héten (2–6 napja)"), (13, "Múlt héten (7–13 napja)"),
+           (30, "2–4 hete"), (10 ** 6, "30 napnál régebbi – valószínűleg elavult")]
 
 
 def bucket_of(n):

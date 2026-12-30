@@ -82,34 +82,34 @@ def start_session(user):
 def challenge_reply(email, link="", name="", note=""):
     pid, code = store.challenge(email, link, name)
     if not mailer.send_code(email, code):
-        return Reply.html(pages.login("Could not send the e-mail. Try again later."), 503)
+        return Reply.html(pages.login("Nem sikerült elküldeni az e-mailt. Próbáld újra később."), 503)
     return Reply.html(pages.code_form(pid, email, note))
 
 
 def login_email(form, ip):
     email = (form.get("email") or "").strip().lower()
     if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}", email) or len(email) > 254:
-        return Reply.html(pages.login("Enter a valid e-mail address."), 400)
+        return Reply.html(pages.login("Adj meg érvényes e-mail-címet."), 400)
     if limited("ip:" + ip, 20) or limited("mail:" + email, 5):
-        return Reply.html(pages.login("Too many attempts. Try again in an hour."), 429)
+        return Reply.html(pages.login("Túl sok próbálkozás. Próbáld újra egy óra múlva."), 429)
     if not store.user_by_email(email) and store.count_users() >= settings.MAX_USERS:
-        return Reply.html(pages.login("Registration is closed: the server is full."), 403)
+        return Reply.html(pages.login("A regisztráció lezárt: a kiszolgáló megtelt."), 403)
     return challenge_reply(email)
 
 
 def login_verify(form, ip):
     if limited("verify:" + ip, 30):
-        return Reply.html(pages.login("Too many attempts. Try again in an hour."), 429)
+        return Reply.html(pages.login("Túl sok próbálkozás. Próbáld újra egy óra múlva."), 429)
     row = store.verify(form.get("pid", ""), form.get("code", ""))
     if not row:
         pid = form.get("pid", "")
         if store.challenge_exists(pid):
-            return Reply.html(pages.code_form(pid, "your e-mail", "Wrong code."), 400)
-        return Reply.html(pages.login("The code expired. Request a new one."), 400)
+            return Reply.html(pages.code_form(pid, "az e-mail-címedre", "Hibás kód. Ellenőrizd a levelet, és írd be újra."), 400)
+        return Reply.html(pages.login("A kód lejárt. Kérj újat."), 400)
     user = store.user_by_email(row["email"])
     if not user:
         if store.count_users() >= settings.MAX_USERS:
-            return Reply.html(pages.login("Registration is closed: the server is full."), 403)
+            return Reply.html(pages.login("A regisztráció lezárt: a kiszolgáló megtelt."), 403)
         user = store.create_user(row["email"], row["name"])
     if row["link"]:
         provider, _, subject = row["link"].partition(":")
@@ -119,21 +119,21 @@ def login_verify(form, ip):
 
 def oauth_callback(name, query):
     if name not in settings.enabled_providers():
-        return Reply.html(pages.login("That sign-in method is not available."), 404)
+        return Reply.html(pages.login("Ez a belépési mód nem elérhető."), 404)
     result = oauth.finish(name, query)
     if not result:
-        return Reply.html(pages.login("Sign-in failed. Try again."), 400)
+        return Reply.html(pages.login("A belépés nem sikerült. Próbáld újra."), 400)
     subject, email, display, verified = result
     user = store.user_by_identity(name, subject)
     if user:
         return challenge_reply(user["email"]) if user["mfa"] else start_session(user)
     if not email:
-        return Reply.html(pages.login("The provider did not share an e-mail address."), 400)
+        return Reply.html(pages.login("A szolgáltató nem adott át e-mail-címet. Lépj be e-mailes kóddal."), 400)
     if limited("mail:" + email, 5):
-        return Reply.html(pages.login("Too many attempts. Try again in an hour."), 429)
+        return Reply.html(pages.login("Túl sok próbálkozás. Próbáld újra egy óra múlva."), 429)
     existing = store.user_by_email(email)
     if not existing and store.count_users() >= settings.MAX_USERS:
-        return Reply.html(pages.login("Registration is closed: the server is full."), 403)
+        return Reply.html(pages.login("A regisztráció lezárt: a kiszolgáló megtelt."), 403)
     if verified:
         user = existing or store.create_user(email, display)
         store.link(name, subject, user["id"])
@@ -154,15 +154,14 @@ def account_action(user, path, form):
 
 
 def inject_bar(body, user):
-    bar = (pages.BAR % pages.e(user["email"])).encode("utf-8")
-    i = body.lower().rfind(b"</body>")
-    return body[:i] + bar + body[i:] if i >= 0 else body
+    """The account menu item, where the app's navigation keeps a place for it."""
+    return body.replace(b"<!--jw-account-->", (pages.NAV_ITEM % pages.e(user["email"])).encode("utf-8"), 1)
 
 
 def proxy(handler, user, path_query, body):
     w = workers.get(user["id"])
     if not w:
-        return Reply.html(pages.page("Starting", "<h1>Starting…</h1><p>Your workspace is not ready yet. Reload in a moment.</p>"), 503)
+        return Reply.html(pages.page("Indulás", "<h1>Indulás…</h1><p>A munkaterület még nem áll készen. Töltsd újra pár másodperc múlva.</p>"), 503)
     headers = {k: v for k, v in handler.headers.items()
                if k.lower() not in HOP | {"host", "cookie", "accept-encoding", "content-length", "x-forwarded-for"}}
     headers["Content-Length"] = str(len(body))
@@ -173,7 +172,7 @@ def proxy(handler, user, path_query, body):
         data = resp.read()
     except Exception as ex:
         log.warning("proxy to %s failed: %s", user["id"], ex)
-        return Reply.html(pages.page("Unavailable", "<h1>Unavailable</h1><p>Your workspace is restarting. Reload in a moment.</p>"), 502)
+        return Reply.html(pages.page("Nem elérhető", "<h1>Nem elérhető</h1><p>A munkaterület újraindul. Töltsd újra pár másodperc múlva.</p>"), 502)
     out = [(k, v) for k, v in resp.getheaders() if k.lower() not in HOP | {"content-length", "server", "date"}]
     if resp.getheader("Content-Type", "").startswith("text/html"):
         data = inject_bar(data, user)
@@ -212,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
         ip = client_ip(self.headers, self.client_address[0])
         if post and not origin_ok(self.headers):
-            return Reply.html(pages.login("Bad request origin."), 403)
+            return Reply.html(pages.login("Érvénytelen kérésforrás."), 403)
         form = {k: v[-1] for k, v in urllib.parse.parse_qs(body.decode("utf-8", "replace")).items()} if post else {}
 
         m = CALENDAR.fullmatch(path)
@@ -227,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/auth/(google|facebook)", path)
         if m:
             if m.group(1) not in settings.enabled_providers():
-                return Reply.html(pages.login("That sign-in method is not available."), 404)
+                return Reply.html(pages.login("Ez a belépési mód nem elérhető."), 404)
             return Reply.redirect(oauth.start(m.group(1)))
         m = re.fullmatch(r"/auth/(google|facebook)/callback", path)
         if m:
@@ -238,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         token = cookie_value(self.headers.get("Cookie"), COOKIE)
         user = store.session_user(token)
         if not user:
-            return Reply.redirect("/login") if not post else Reply.html(pages.login("Please sign in."), 401)
+            return Reply.redirect("/login") if not post else Reply.html(pages.login("Jelentkezz be."), 401)
         if path == "/logout" and post:
             store.end_session(token)
             return Reply.redirect("/login", [session_cookie("", 0)])

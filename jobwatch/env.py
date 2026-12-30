@@ -17,6 +17,7 @@ DB_PATH = os.path.join(DATA, "jobs.db")
 CV_DIR = os.path.join(DATA, "cv")
 LOGO_DIR = os.path.join(DATA, "logos")   # company logos, downloaded once and served from here
 PHOTO_PATH = os.path.join(DATA, "photo.png")
+OWN_CV_PATH = os.path.join(DATA, "own_cv.pdf")   # the uploaded CV, sent as it is
 
 FONT_DIR = os.path.join(BASE, "fonts")
 TEMPLATE_DIR = os.path.join(BASE, "templates")

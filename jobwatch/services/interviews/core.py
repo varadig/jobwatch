@@ -178,17 +178,20 @@ def notify_interview(cfg, title, message, iid):
         log.exception("Interview notification failed")
 
 
+HU_DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
+
+
 def fmt_iv_when(r):
     st = iv_start(r)
-    return st.strftime("%a %d %b %Y, %H:%M") if st else "time not set"
+    return "%s (%s), %s" % (st.strftime("%Y-%m-%d"), HU_DAYS[st.weekday()], st.strftime("%H:%M")) if st else "nincs időpont"
 
 
 def rel_when(st, now=None):
     now = now or datetime.now().astimezone()
     days = (st.date() - now.date()).days
     if st < now:
-        return "past"
+        return "elmúlt"
     if days == 0:
         mins = int((st - now).total_seconds() // 60)
-        return "in %d min" % mins if mins < 60 else "today"
-    return "tomorrow" if days == 1 else "in %d days" % days
+        return "%d perc múlva" % mins if mins < 60 else "ma"
+    return "holnap" if days == 1 else "%d nap múlva" % days

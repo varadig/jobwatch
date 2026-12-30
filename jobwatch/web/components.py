@@ -3,9 +3,7 @@ import hashlib
 import os
 import re
 import threading
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from jobwatch.config import config_store
 from jobwatch.domain.workmode import mode_why, unknown_reason
@@ -54,45 +52,39 @@ def wm_html(k):
 
 
 def logo_html(company, files, size=40):
-    """The company's logo, or its initials on a colour picked from the name when there is no logo."""
+    """The company's logo, or its initials when there is no logo."""
     key = norm(company)
     if key in files:
         return '<img class="logo" src="/logo/%s" alt="" width="%d" height="%d" loading="lazy">' % (e(key), size, size)
     words = [w for w in re.split(r"[\s\-_.,&/]+", company or "") if w and w[0].isalnum()]
     initials = "".join(w[0] for w in words[:2]).upper() or "?"
-    hue = int(hashlib.md5(key.encode()).hexdigest()[:4], 16) % 360 if key else 0
-    return ('<span class="logo ph" style="width:%dpx;height:%dpx;background:hsl(%d 45%% 42%%)" aria-hidden="true">%s</span>'
-            % (size, size, hue, e(initials)))
-
-
-STATUS_BUTTONS = (("saved", "star", "Save"), ("applied", "check_circle", "Applied"), ("seen", "visibility", "Mark seen"),
-                  ("hidden", "visibility_off", "Hide"), ("new", "history", "Mark new again"))
+    return '<span class="mark" aria-hidden="true">%s</span>' % e(initials)
 
 
 def mode_picker(r):
-    """The work-mode chip on a card: shows where the value comes from, and opens a menu to set it by hand."""
+    """A posting's work mode: where the value comes from, and buttons to set it by hand (remembered)."""
     wm = r.get("work_mode") or "unknown"
     src = r.get("mode_src") or ""
-    mark = {"manual": " " + ic("edit"), "claude": " " + ic("auto_awesome")}.get(src, "")
     qid = e(urllib.parse.quote(r["id"], safe=""))
-    opts = "".join('<button class="btn btn-xs btn-ghost%s" name="work_mode" value="%s">%s</button>' % (
-        " btn-active" if k == wm and src == "manual" else "", k, wm_html(k)) for k in ("remote", "hybrid", "onsite"))
-    why_short = (' <span class="wm-why">· %s</span>' % e(unknown_reason(r)[0])) if wm == "unknown" and src != "manual" else ""
-    return ('<details class="wm-pick"><summary class="chip wm-%s" title="%s">%s%s%s ▾</summary>'
-            '<form class="wm-menu" method="post" action="/job/%s"><div class="muted">%s</div>%s'
-            '<button class="btn btn-xs btn-ghost" name="work_mode" value="auto" title="Let jobwatch decide again">%s Automatic</button>'
-            '</form></details>') % (e(wm), e(mode_why(r)), wm_html(wm), mark, why_short, qid, e(mode_why(r)), opts,
-                                    ic("autorenew"))
+    opts = "".join('<button class="btn%s" name="work_mode" value="%s" aria-pressed="%s">%s</button>' % (
+        " on" if k == wm else "", k, "true" if k == wm else "false", wm_html(k)) for k in ("remote", "hybrid", "onsite"))
+    why = mode_why(r)
+    if wm == "unknown" and src != "manual":
+        short = unknown_reason(r)[0]
+        why = "%s. %s" % (short[:1].upper() + short[1:], why)
+    return ('<form class="wm-pick" method="post" action="/job/%s"><p class="muted">%s</p><div class="wm-menu">%s'
+            '<button class="btn" name="work_mode" value="auto" title="A jobwatch döntse el újra">%s Automatikus</button>'
+            '</div></form>') % (qid, e(why), opts, ic("autorenew"))
 
 
 def mode_quick(r):
-    """On a card whose work mode is still unknown: one-click buttons to set it by hand (remembered)."""
+    """For a posting whose work mode is still unknown: one-click buttons to set it by hand (remembered)."""
     if (r.get("work_mode") or "unknown") != "unknown" or r.get("mode_src") == "manual":
         return ""
-    return ('<form class="wm-quick" method="post" action="/job/%s"><span>Set:</span>%s</form>' % (
+    return ('<form class="wm-quick bar" method="post" action="/job/%s"><span class="muted">Munkarend megadása:</span>%s</form>' % (
         e(urllib.parse.quote(r["id"], safe="")), "".join(
-            '<button class="btn btn-xs btn-ghost" name="work_mode" value="%s" title="Set by hand: %s">%s</button>' % (
-                k, e(WORK_MODES[k]), wm_html(k)) for k in ("remote", "hybrid", "onsite"))))
+            '<button class="btn" name="work_mode" value="%s">%s</button>' % (k, wm_html(k))
+            for k in ("remote", "hybrid", "onsite"))))
 
 
 def md_inline(s):
@@ -128,70 +120,22 @@ def md_html(text):
     return "".join(out)
 
 
-
-
-
-
-
-# Custom class -> daisyUI component. The markup uses the old class names; this mapping
-# gives the daisyUI styles. Classes not in the list keep their own (CSS) style.
-DAISY_CLASS = {
-    "card": "card bg-base-100 shadow-sm",
-    "card muted": "card bg-base-100 shadow-sm muted",
-    "card docs-co": "card bg-base-100 shadow-sm docs-co",
-    "btn": "btn btn-sm",
-    "btn sm": "btn btn-sm",
-    "btn primary": "btn btn-primary btn-sm",
-    "btn primary sm": "btn btn-primary btn-sm",
-    "primary": "btn btn-primary btn-sm",
-    "primary sm": "btn btn-primary btn-sm",
-    "sm": "btn btn-sm",
-    "badge": "badge badge-soft badge-primary",
-    "stat": "stat",
-    "stats": "stats shadow-sm",
-    "flash": "alert alert-info",
-}
-
-
-def daisify(html):
-    html = re.sub(r'class="([^"]*)"', lambda m: 'class="%s"' % DAISY_CLASS.get(m.group(1), m.group(1)), html)
-    html = re.sub(r'<button(?![^>]*\bclass=)', '<button class="btn btn-sm"', html)
-    html = re.sub(r'<select(?![^>]*\bclass=)', '<select class="select select-sm"', html)
-    html = re.sub(r'<textarea(?![^>]*\bclass=)', '<textarea class="textarea"', html)
-    html = re.sub(r'<input(?![^>]*\bclass=)(?![^>]*type="(?:checkbox|hidden|radio)")', '<input class="input input-sm"', html)
-    html = re.sub(r'<input(?![^>]*\bclass=)(?=[^>]*type="checkbox")', '<input class="checkbox checkbox-sm"', html)
-    return html
-
-
-# Reloads the page every N seconds while something runs, but not while the user is busy with it:
-# a section they opened, a field they are typing in, or an open dialog postpones the reload.
-SOFT_REFRESH = """<script>(function () {
-  var touched = false;
-  document.addEventListener('click', function (ev) { if (ev.target.closest && ev.target.closest('summary')) touched = true; }, true);
-  function busy() {
-    var a = document.activeElement;
-    return (touched && document.querySelector('details[open]')) || document.querySelector('dialog[open]') ||
-      (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
-  }
-  setTimeout(function tick() { if (busy()) { setTimeout(tick, 3000); } else { location.reload(); } }, %d * 1000);
-})();</script>"""
-
-
-def refresh_menu():
-    """Header: "Refresh all" fetches every source; hovering it (or tabbing into it) shows the switched-on sources, to
-    refresh only the ticked ones. One form: "Refresh all" sends no "selected", so the ticks do not matter for it."""
+def refresh_menu(extra="", label="Frissítés"):
+    """The page header's menu. "Refresh all" fetches every source; the ticked ones can be refreshed on their own.
+    One form: "Refresh all" sends no "selected", so the ticks do not matter for it. extra: the page's own actions."""
     try:
         with config_store.lock:
             on = config_store.load().get("sources") or {}
     except Exception:
         on = {}
-    boxes = "".join('<label><input type="checkbox" class="checkbox checkbox-xs checkbox-primary" name="run_%s"> %s</label>' % (
+    boxes = "".join('<label class="check"><input type="checkbox" class="checkbox" name="run_%s"> %s</label>' % (
         k, e(SOURCES_INFO[k][0])) for k in FETCHED_SOURCES if on.get(k))
-    menu = ('<div class="rf-menu" role="group" aria-label="Refresh only some sources"><div class="rf-title">Refresh only these</div>'
-            '<div class="rf-list">%s</div><button class="btn btn-xs btn-primary" name="selected" value="1">Refresh selected</button>'
-            '<a class="rf-more" href="/sources#refresh">Own sources and status…</a></div>' % boxes) if boxes else ""
-    return ('<form method="post" action="/run" class="rf-wrap"><button class="btn btn-primary btn-sm" title="Fetch all sources now">'
-            '%s Refresh all</button>%s</form>') % (ic("refresh"), menu)
+    selected = ('<details class="fold"><summary>Kiválasztott források</summary><div class="rf-list">%s</div>'
+                '<button class="btn" name="selected" value="1">Kijelöltek frissítése</button></details>' % boxes) if boxes else ""
+    return ('<details class="pop"><summary class="btn">%s %s ▾</summary><div class="pop-body">%s'
+            '<form method="post" action="/run" class="rf-wrap"><button class="btn">%s Összes forrás frissítése</button>%s</form>'
+            '<a class="btn btn-link" href="/sources">Források és állapotuk</a></div></details>') % (
+        ic("refresh"), label, extra, ic("refresh"), selected)
 
 
 _ASSET_VERSIONS = {}
@@ -216,36 +160,83 @@ def script(name):
     return '<script src="%s"></script>' % asset_url("js/%s.js" % name)
 
 
-def page(title, body, flash="", refresh=0):
-    cur = getattr(REQ, "path", "/")
-    tabs = [("/", "Jobs"), ("/docs", "Documents"), ("/outreach", "Recruiters"), ("/interviews", "Interviews"),
-            ("/sources", "Sources"),
-            ("/profile", "CV profile"), ("/settings", "Settings"), ("/log", "Log")]
-    nav = "".join('<a role="tab" class="tab%s" href="%s">%s</a>' % (
-        " tab-active" if (cur == h or (h == "/" and cur.startswith("/cv/"))) else "", h, l) for h, l in tabs)
-    running = '<span class="badge badge-soft badge-warning">' + ic("hourglass_top") + ' refresh running…</span>' if STATE["running"] else ""
-    return ("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s
-<script>document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";</script>
+def search_box(items, group="", placeholder="Keresés", fields=""):
+    """A quick search that hides the non-matching items of the page as you type (static/js/search.js)."""
+    return ('<div class="pg-search js-only"><input class="input" type="search" data-search="%s" data-group="%s" data-fields="%s" '
+            'placeholder="%s" aria-label="%s" autocomplete="off"><p id="search_none" class="muted" role="status" hidden>'
+            'Nincs találat.</p></div>') % (e(items), e(group), e(fields), e(placeholder), e(placeholder))
+
+
+# Before the stylesheet: the remembered theme (or the system's on the first visit), so the page never flashes.
+THEME_INIT = """<script>(function(){var t,r=document.documentElement;try{t=localStorage.getItem("jw-theme")}catch(x){}
+if(t!=="light"&&t!=="dark")t=window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
+r.dataset.theme=t;r.style.colorScheme=t;r.classList.replace("no-js","js")})()</script>"""
+
+NAV = (("Munka", (("/", "Állások"), ("/docs", "Dokumentumok"), ("/outreach", "Kapcsolatok"), ("/interviews", "Interjúk"))),
+       ("Fiók és rendszer", (("/profile", "Önéletrajzom"), ("/sources", "Források"), ("/settings", "Beállítások"),
+                             ("/log", "Napló"))))
+ACCOUNT_SLOT = "<!--jw-account-->"   # the multi-user gateway puts its "Fiók" menu item here
+
+
+def active_item(path):
+    if path.startswith("/cv/"):
+        return "/docs"
+    if path.startswith("/job/"):
+        return "/"
+    for _, items in NAV:
+        for href, _label in items:
+            if href != "/" and (path == href or path.startswith(href + "/")):
+                return href
+    return "/" if path == "/" else ""
+
+
+def rail_html():
+    cur = active_item(getattr(REQ, "path", "/"))
+    groups = "".join('<span class="rail-group">%s</span>%s' % (group, "".join(
+        '<a href="%s"%s>%s</a>' % (h, ' aria-current="page"' if h == cur else "", l) for h, l in items))
+        for group, items in NAV)
+    return ('<header class="rail"><a class="brand" href="/"><span aria-hidden="true">◈</span> jobwatch</a>'
+            '<button type="button" class="rail-menu js-only" aria-expanded="false" aria-controls="rail_drawer">Menü</button>'
+            '<div class="rail-drawer" id="rail_drawer"><nav class="rail-nav" aria-label="Fő navigáció">%s%s</nav>'
+            '<div class="theme-switch js-only" role="group" aria-label="Téma">'
+            '<button type="button" data-theme-set="light">☀ Világos</button>'
+            '<button type="button" data-theme-set="dark">☾ Sötét</button></div></div></header>') % (groups, ACCOUNT_SLOT)
+
+
+def page(title, body, flash="", refresh=0, heading=None, lead="", actions="", menu=None):
+    """refresh: seconds between background updates of the page's [data-live] parts (0: none); see live.js.
+    heading: the visible page title (None: title; "": the body brings its own). menu: the header menu (None: refresh)."""
+    running = '<span class="tag warn" role="status">%s frissítés folyamatban…</span>' % ic("hourglass_top") if STATE["running"] else ""
+    heading = title if heading is None else heading
+    head = ('<div class="pagehead">%s<div class="pagehead-actions"><span id="jw_running" data-live>%s</span>%s%s</div>%s</div>') % (
+        "<h1>%s</h1>" % e(heading) if heading else "", running, actions, refresh_menu() if menu is None else menu,
+        '<p class="lead">%s</p>' % lead if lead else "")
+    return ("""<!doctype html><html lang="hu" class="no-js"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 %s
 <title>%s · jobwatch</title>
-<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#5b5bd6">
-<link href="https://cdn.jsdelivr.net/npm/daisyui@5.0.0" rel="stylesheet" type="text/css"><link rel="stylesheet" href="%s"></head><body><header><div class="bar"><span class="brand">%s jobwatch</span><nav class="tabs tabs-box tabs-sm">%s</nav>
-<div class="right">%s%s</div></div></header>
-<main>%s%s</main>%s</body></html>"""
-            % ((SOFT_REFRESH % refresh) if refresh else "", script("app"), e(title), asset_url("css/app.css"), ic("work"), nav, running, refresh_menu(),
-               '<div class="alert alert-info flash">%s</div>' % e(flash) if flash else "", daisify(body), CLEAR_DIALOG))
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#17352f">
+<link href="%s" rel="stylesheet"><link rel="stylesheet" href="%s">%s</head><body data-poll="%d"><a class="skip" href="#main">Ugrás a tartalomra</a>
+<div class="app">%s<main id="main">%s%s%s</main></div>%s%s%s</body></html>"""
+            % (THEME_INIT, e(title), asset_url("css/daisyui.css"), asset_url("css/app.css"), script("app"), refresh, rail_html(), head,
+               '<div class="flash" role="status">%s</div>' % e(flash) if flash else "", body, COMMON_DIALOGS, script("live"), script("search")))
 
 
 CLEAR_DIALOG = """<dialog id="clear_dlg" class="modal" aria-labelledby="clear_h"><form method="post" action="/reset-jobs" class="modal-box">
-<h3 id="clear_h" class="text-lg font-bold">Clear the job cache?</h3>
-<p class="py-2">All the postings found so far are deleted, with the source status and the list of alert e-mails already read.</p>
-<p class="text-sm opacity-80">Kept: your settings, CV profile, documents and recruiter messages; the postings you made a CV for stay in
-the list, marked applied.</p>
-<label class="label mt-3" style="gap:8px;cursor:pointer"><input type="checkbox" class="checkbox checkbox-sm" name="refetch" value="1" checked>
-Search again right away</label>
-<div class="modal-action"><button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()" autofocus>Cancel</button>
-<button class="btn btn-error" name="reset" value="1">Clear cache</button></div></form>
-<form method="dialog" class="modal-backdrop"><button aria-label="Close" tabindex="-1"></button></form></dialog>"""
+<h2 id="clear_h">Gyorsítótár ürítése?</h2>
+<p>Törlődik minden eddig talált hirdetés, a források állapota és a már elolvasott értesítő e-mailek listája.</p>
+<p class="muted">Megmarad: a beállítások, az önéletrajzprofil, a dokumentumok és a megkeresések; amelyik állásra készült
+önéletrajz, az „Jelentkeztem” állapotban a listán marad.</p>
+<label class="check"><input type="checkbox" class="checkbox" name="refetch" value="1" checked> Új keresés azonnal</label>
+<div class="bar"><button type="button" class="btn" data-close autofocus>Mégse</button>
+<button class="btn btn-danger" name="reset" value="1">Gyorsítótár ürítése</button></div></form>
+<form method="dialog" class="modal-backdrop"><button aria-label="Bezárás" tabindex="-1"></button></form></dialog>"""
+
+COMMON_DIALOGS = CLEAR_DIALOG + """<dialog id="confirm_dlg" class="modal" aria-labelledby="confirm_h"><div class="modal-box">
+<h2 id="confirm_h">Megerősítés</h2><p id="confirm_text"></p><div class="summary" id="confirm_summary" hidden></div>
+<div class="bar"><button type="button" class="btn" data-close autofocus>Mégse</button>
+<button type="button" class="btn btn-primary" id="confirm_ok">Rendben</button></div></div>
+<form method="dialog" class="modal-backdrop"><button aria-label="Bezárás" tabindex="-1"></button></form></dialog>
+<div id="jw_toast" role="status" hidden></div>"""
 
 
 def with_msg(path, msg):
@@ -259,37 +250,39 @@ def progress_html():
     """Live status bar: per-source progress of a refresh and the background description fetch."""
     prog = STATE.get("progress")
     enr = STATE.get("enrich")
-    if not prog and not enr:
-        return ""
     parts = []
     if prog:
         pct = int(100 * prog["done"] / prog["total"]) if prog["total"] else 100
         icons = {"fetching": ic("hourglass_top"), "done": ic("check_circle"), "error": ic("error")}
-        rows = "".join('<span class="chip">%s %s: %s</span>' % (
-            icons.get(str(s).split(" ")[0], "•"), e(n), e(s)) for n, s in prog["sources"].items())
-        parts.append('<div class="card"><b>Refreshing sources… %d of %d done</b>'
-                     '<progress class="progress progress-primary w-full mt-2" value="%d" max="100"></progress>'
-                     '<div class="chips" style="margin-top:8px">%s</div></div>' % (prog["done"], prog["total"], pct, rows))
+        words = {"fetching": "lekérés", "done": "kész", "error": "hiba"}
+        rows = ""
+        for n, s in prog["sources"].items():
+            first, _, rest = str(s).partition(" ")
+            rows += '<span class="tag plain">%s %s: %s %s</span>' % (
+                icons.get(first, "•"), e(SOURCES_INFO.get(n, (n,))[0]), e(words.get(first, first)), e(rest))
+        parts.append('<div class="notice" role="status"><b>Források frissítése: %d / %d kész</b>'
+                     '<progress class="progress progress-primary w-full" value="%d" max="100" style="width:100%%"></progress>'
+                     '<div class="tags">%s</div></div>' % (prog["done"], prog["total"], pct, rows))
     if enr and enr.get("total"):
-        parts.append('<div class="card muted">LinkedIn descriptions: %d of %d fetched in the background '
-                     '(work mode and score update as they arrive).</div>' % (enr.get("done", 0), enr["total"]))
-    return "".join(parts)
+        parts.append('<div class="notice">LinkedIn-leírások: %d / %d letöltve a háttérben '
+                     '(a munkarend és a pont az érkezésükkor frissül).</div>' % (enr.get("done", 0), enr["total"]))
+    return '<div id="jw_progress" data-live>%s</div>' % "".join(parts)
 
 
 def ui_field(name, label, value="", kind="text", help_="", extra="", wide=False):
-    """A labelled input for the ui-grid."""
-    return '<div%s><label for="%s">%s</label><input class="input" id="%s" name="%s" type="%s" value="%s"%s>%s</div>' % (
-        ' class="wide"' if wide else "", name, label, name, name, kind, e(value), extra,
+    """A labelled input for the form grid."""
+    return ('<div class="field%s"><label for="%s">%s</label><input class="input" id="%s" name="%s" type="%s" value="%s"%s>%s</div>') % (
+        " wide" if wide else "", name, label, name, name, kind, e(value), extra,
         ('<span class="help">%s</span>' % help_) if help_ else "")
 
 
 def ui_toggle(name, label, on, help_=""):
-    return ('<div class="wide"><label class="ui-toggle"><input type="checkbox" class="toggle toggle-primary" name="%s"%s> %s</label>%s</div>'
+    return ('<div class="wide"><label class="check"><input type="checkbox" class="toggle toggle-primary" name="%s"%s> %s</label>%s</div>'
             % (name, " checked" if on else "", label, ('<span class="help">%s</span>' % help_) if help_ else ""))
 
 
 def ui_sec(anchor, title, desc, inner, foot=""):
-    return ('<section class="ui-section" id="%s" aria-labelledby="%s-h"><header><div><h2 id="%s-h">%s</h2>%s</div></header>'
+    return ('<section class="ui-section" id="%s" aria-labelledby="%s-h"><header><h2 id="%s-h">%s</h2>%s</header>'
             '<div class="ui-body">%s</div>%s</section>') % (
         anchor, anchor, anchor, title, ('<p class="ui-desc">%s</p>' % desc) if desc else "", inner,
         ('<div class="ui-foot">%s</div>' % foot) if foot else "")

@@ -59,7 +59,7 @@ class JobsController(Controller):
         """The posting's page, or (?partial=1) the content of the dialog on the Jobs page."""
         jid = urllib.parse.unquote(req.params[0])
         if req.query.get("partial"):
-            return Response.html(job_detail_html(jid, modal=True)[1])
+            return Response.html(job_detail_html(jid, modal=True, mark=not req.query.get("peek"))[1])
         back = req.back()
         return Response.html(job_page(jid, back if not back.startswith("/job/") else "/", req.msg))
 
@@ -125,9 +125,9 @@ class JobsController(Controller):
         f = req.form
         only, cids = run_selection(f)
         if only is None and not cids and not f.get("all") and ("one" in f or "selected" in f):
-            return Response.redirect("/sources", "Tick at least one source to refresh.")
+            return Response.redirect("/sources", "Jelölj ki legalább egy forrást a frissítéshez.")
         if STATE["running"]:
-            return Response.redirect(req.back(), "A refresh is already running; try again when it has finished.")
+            return Response.redirect(req.back(), "Már fut egy frissítés; próbáld újra, ha befejeződött.")
         threading.Thread(target=refresher.run, kwargs={"force": True, "only": only, "custom_ids": cids}, daemon=True).start()
         time.sleep(0.3)   # so the page shows it running
         return Response.redirect(req.back())
@@ -136,7 +136,7 @@ class JobsController(Controller):
         reset_job_cache()
         if req.form.get("refetch"):
             threading.Thread(target=refresher.run, kwargs={"force": True}, daemon=True).start()
-            msg = "Job cache cleared and a new search started: the list fills up again in a few minutes."
+            msg = "A gyorsítótár ürítve, az új keresés elindult: a lista néhány percen belül újra feltöltődik."
         else:
-            msg = "Job cache cleared. Press Refresh all to fetch again."
-        return Response.redirect(with_msg(req.back(), msg + " The postings you made a CV for stay, marked applied."))
+            msg = "A gyorsítótár ürítve. Az „Összes forrás frissítése” indítja az új keresést."
+        return Response.redirect(with_msg(req.back(), msg + " Amelyik állásra készült önéletrajz, megmarad „Jelentkeztem” állapotban."))

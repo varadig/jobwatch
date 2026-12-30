@@ -7,7 +7,7 @@ from jobwatch.models import FETCHED_SOURCES, WORK_MODES
 from jobwatch.services.presets import (
     active_set, apply_preset, free_preset_name, preset_by_key, preset_label, preset_of, same_as_preset
 )
-from jobwatch.services.refresh import KEPT_ON_NEW_SEARCH, rescore_all, search_again, search_pending, search_signature
+from jobwatch.services.refresh import rescore_all, search_again, search_pending, search_signature
 from jobwatch.sources.custom import parse_custom_sources
 from jobwatch.sources.registry import SEARCH_FILTERABLE
 
@@ -21,7 +21,9 @@ class SaveResult:
         return self.search_changed
 
 
-PENDING_NOTE = " The search settings changed: nothing is fetched until you press Save."
+KEPT_HU = ("megmaradt: a mentett, jelentkezett és rejtett hirdetések, a CV-vel vagy megkereséssel rendelkezők, "
+           "az e-mailes és a kézzel hozzáadottak")
+PENDING_NOTE = " A keresési beállítások változtak: a Mentés gombig semmit nem kérünk le."
 
 
 def _finish(cfg, before, msg):
@@ -49,13 +51,13 @@ def preset_action(f):
         with config_store.lock:
             cfg = config_store.load()
             if name == cfg.get("active_preset"):
-                return "Switch to another preset first: this one is being edited."
+                return "Előbb válts másik profilra: ezt szerkeszted."
             if name not in (cfg.get("presets") or {}):
-                return "No such preset."
+                return "Nincs ilyen profil."
             del cfg["presets"][name]
             cfg["combined_presets"] = [k for k in cfg.get("combined_presets") or [] if k != name]
             config_store.save(cfg)
-        return "Preset “%s” deleted." % name
+        return "A(z) „%s” profil törölve." % name
     with config_store.lock:
         cfg = config_store.load()
         before = search_signature(cfg)
@@ -63,51 +65,51 @@ def preset_action(f):
         if act == "save":
             name = re.sub(r"\s+", " ", f.get("preset_name", "")).strip()[:60]
             if not name or name.startswith("tpl:"):
-                return "Give the preset a name."
+                return "Adj nevet a profilnak."
             cfg.setdefault("presets", {})[name] = preset_of(cfg)
             cfg["active_preset"], cfg["combined_presets"] = name, [k for k in combined if k != name]
-            msg = "Saved as preset “%s”, now being edited." % name
+            msg = "Elmentve „%s” profilként, most ezt szerkeszted." % name
         elif key == "preset_edit":
             k = f["preset_edit"]
             preset = preset_by_key(cfg, k)
             if preset is None:
-                return "No such preset."
+                return "Nincs ilyen profil."
             if k != active:
                 apply_preset(cfg, preset)
                 cfg["active_preset"] = k
                 cfg["combined_presets"] = ([active] if active else []) + [c for c in combined if c != k]
-            msg = "Editing “%s”." % preset_label(k) + (" It is a template: saving makes your own copy." if k.startswith("tpl:") else "")
+            msg = "Szerkesztés: „%s”." % preset_label(k) + (" Ez egy sablon: mentéskor saját másolat készül." if k.startswith("tpl:") else "")
         elif key == "preset_only":
             k = f["preset_only"]
             preset = preset_by_key(cfg, k)
             if preset is None:
-                return "No such preset."
+                return "Nincs ilyen profil."
             apply_preset(cfg, preset)
             cfg["active_preset"], cfg["combined_presets"] = k, []
-            msg = "Searching and scoring with only “%s”." % preset_label(k)
+            msg = "Csak a(z) „%s” profillal keresünk és pontozunk." % preset_label(k)
         elif key == "preset_remove":
             k = f["preset_remove"]
             rest = [x for x in active_set(cfg) if x != k]
             if not rest:
-                return "At least one preset must stay active."
+                return "Legalább egy profilnak aktívnak kell maradnia."
             if k == active:
                 apply_preset(cfg, preset_by_key(cfg, rest[0]))
                 cfg["active_preset"], cfg["combined_presets"] = rest[0], rest[1:]
             else:
                 cfg["combined_presets"] = [c for c in combined if c != k]
-            msg = "“%s” is no longer searched." % preset_label(k)
+            msg = "A(z) „%s” profillal már nem keresünk." % preset_label(k)
         else:   # preset_add
             k = f["preset_add"]
             if preset_by_key(cfg, k) is None:
-                return "No such preset."
+                return "Nincs ilyen profil."
             if k not in active_set(cfg):
                 cfg["combined_presets"] = combined + [k]
-            msg = "“%s” is searched too." % preset_label(k)
+            msg = "A(z) „%s” profillal is keresünk." % preset_label(k)
         msg, changed = _finish(cfg, before, msg)
     rescore_all()
     with config_store.lock:
         pending = search_pending(config_store.load())
-    return msg + note + (PENDING_NOTE if pending else " Postings re-scored.")
+    return msg + note + (PENDING_NOTE if pending else " A hirdetések újrapontozva.")
 
 
 def sync_active_preset(cfg):
@@ -122,7 +124,7 @@ def sync_active_preset(cfg):
         name = free_preset_name(cfg, active[4:])
         cfg.setdefault("presets", {})[name] = preset_of(cfg)
         cfg["active_preset"] = name
-        return "The template stays as it was; your changes were saved as your own preset “%s”." % name
+        return "A sablon nem változott; a módosításaid saját profilként mentve: „%s”." % name
     cfg.setdefault("presets", {})[active] = preset_of(cfg)
     return ""
 
@@ -146,7 +148,8 @@ def save_settings(f, sync=True, apply=True):
         if "llm_primary" in f:   # the AI section is part of the form
             cfg["llm"] = {"primary": g("llm_primary") if g("llm_primary") in ("deepseek", "anthropic") else "deepseek",
                           "deepseek_model": g("deepseek_model") if g("deepseek_model") in ("deepseek-chat", "deepseek-reasoner")
-                          else "deepseek-chat"}
+                          else "deepseek-chat",
+                          "claude": "subscription" if g("llm_claude") == "subscription" else "api"}
         if g("smtp_pass"):
             cfg["email"]["password"] = g("smtp_pass").replace(" ", "")
         cfg["interval_minutes"] = max(15, int(g("interval", "60") or 60))
@@ -191,6 +194,6 @@ def save_settings(f, sync=True, apply=True):
 
 
 def saved_message(res):
-    return (("Saved. The search changed, so the postings found so far were cleared (%s) and a new search started: "
-             "the list fills up again in a few minutes." % KEPT_ON_NEW_SEARCH) if res else "Saved, postings re-scored.") + (
+    return (("Mentve. A keresés megváltozott, ezért az eddig talált hirdetéseket töröltük (%s), és új keresés indult: "
+             "a lista néhány percen belül újra feltöltődik." % KEPT_HU) if res else "Mentve, a hirdetések újrapontozva.") + (
         " " + res.preset_note if res.preset_note else "")
