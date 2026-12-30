@@ -4,20 +4,38 @@ A self-hosted job watcher. It collects job postings from several sources, scores
 keywords, sends a push or e-mail when a strong match appears, and can generate a CV and cover letter
 tailored to a posting with the Claude API. The web interface is in English and uses daisyUI.
 
+## Preview of the new Hungarian interface
+
+These demos use sample data from the development version. The current main branch still has the English interface.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/tour-dark.gif">
-    <img src="docs/tour.gif" width="100%" alt="Jobwatch demo showing how to open a scored posting, save it and check upcoming interviews">
+    <img src="docs/tour.gif" width="100%" alt="Filter jobs, review a match, save it and check upcoming interviews">
   </picture>
 </p>
 
-[Light demo](docs/tour.gif) · [Dark demo](docs/tour-dark.gif)
+**Desktop** · [Light](docs/tour.gif) · [Dark](docs/tour-dark.gif) &nbsp; **Mobile** · [Light](docs/mobile-tour.gif) · [Dark](docs/mobile-tour-dark.gif)
 
-| Ranked jobs | Posting details | Upcoming interviews |
+| Ranked jobs | Filters | Posting details | Interviews |
+| :---: | :---: | :---: | :---: |
+| [![Ranked jobs](docs/jobs.png)](docs/jobs.png) | [![Source and date filters](docs/filters.png)](docs/filters.png) | [![Match details](docs/detail.png)](docs/detail.png) | [![Interview schedule](docs/interviews.png)](docs/interviews.png) |
+
+<details>
+<summary><strong>Mobile tour and screenshots</strong></summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/mobile-tour-dark.gif">
+    <img src="docs/mobile-tour.gif" width="320" alt="Browse jobs, save a posting and check interviews on a phone">
+  </picture>
+</p>
+
+| Job list | Posting details | Interviews |
 | :---: | :---: | :---: |
-| [![Jobs ranked by match score](docs/jobs.png)](docs/jobs.png) | [![Job description and application actions](docs/detail.png)](docs/detail.png) | [![Interview schedule and calendar links](docs/interviews.png)](docs/interviews.png) |
+| [![Mobile job list](docs/mobile-jobs.png)](docs/mobile-jobs.png) | [![Mobile posting in dark mode](docs/mobile-detail.png)](docs/mobile-detail.png) | [![Mobile interview schedule](docs/mobile-interviews.png)](docs/mobile-interviews.png) |
 
-*Demo data · Select a screenshot to view it full size.*
+</details>
 
 It is built on the Python standard library. CV PDFs need `reportlab`.
 
